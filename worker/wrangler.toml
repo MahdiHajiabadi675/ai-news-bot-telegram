@@ -13,3 +13,8 @@ compatibility_date = "2024-11-01"
 [[kv_namespaces]]
 binding = "KV"
 id = "YOUR_KV_NAMESPACE_ID"
+
+# پاسخ هوشمند /ask (Workers AI، رایگان): اگر با wrangler دیپلوی می‌کنی این binding لازم است.
+# اگر دستی در داشبورد paste می‌کنی، binding را از Settings → Bindings اضافه کن (README).
+[ai]
+binding = "AI"
