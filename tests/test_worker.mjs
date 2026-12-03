@@ -1026,4 +1026,63 @@ console.log('Learning path (/learn):');
   Date.now = realNow;
 }
 
+// ───────── رأی‌گیری موضوع آموزش (tv:) و دکمهٔ کاندید ─────────
+console.log('Topic vote (tv:):');
+{
+  const chanCb = (data, uid, mid = 321) => ({ callback_query: { id: 'cbv', data, from: { id: uid, first_name: 'x' }, message: { chat: { id: -1001 }, message_id: mid } } });
+  const rnd = () => ({ id: 'ab12cd', opened_at: new Date().toISOString(), message_id: 321,
+    options: [{ t: 'موضوع یک', src: 'tip' }, { t: 'موضوع دو', src: 'idea' }, { t: 'موضوع سه', src: 'idea' }, { t: 'موضوع چهار', src: 'idea' }],
+    votes: [0, 0, 0, 0], voters: {} });
+  set('topic_vote', { round: rnd() });
+  const ans = () => last('answerCallbackQuery')?.body;
+
+  await send(chanCb('tv:ab12cd:1', 5001));
+  let r = get('topic_vote').round;
+  check('رأی: ثبت و شمارش', r.votes[1] === 1 && r.voters['5001'] === 1 && ans().text.includes('ثبت شد'));
+  const edit = last('editMessageReplyMarkup');
+  check('رأی: دکمه‌ها با شمارش به‌روز می‌شوند', edit && edit.body.chat_id === -1001 && edit.body.message_id === 321 && edit.body.reply_markup.inline_keyboard[1][0].text.includes('۱'));
+  check('رأی: callback_data کوتاه‌تر از ۶۴ بایت', edit.body.reply_markup.inline_keyboard.every(row => new TextEncoder().encode(row[0].callback_data).length <= 64));
+
+  const snap = store.get('topic_vote');
+  await send(chanCb('tv:ab12cd:1', 5001));
+  check('رأی تکراری: بدون نوشتن و پیام مناسب', store.get('topic_vote') === snap && ans().text.includes('قبلاً'));
+
+  await send(chanCb('tv:ab12cd:3', 5001));
+  r = get('topic_vote').round;
+  check('تغییر رأی: قبلی کم و جدید زیاد', r.votes[1] === 0 && r.votes[3] === 1 && ans().text.includes('تغییر'));
+  await send(chanCb('tv:ab12cd:0', 5002));
+  await send(chanCb('tv:ab12cd:0', 5003));
+  r = get('topic_vote').round;
+  check('چند کاربر: جمع درست', r.votes.join() === '2,0,0,1' && Object.keys(r.voters).length === 3);
+
+  await send(chanCb('tv:zzzzzz:0', 5004));
+  check('دور بسته/نامعتبر: رد با هشدار و بدون تغییر', ans().show_alert === true && get('topic_vote').round.votes.join() === '2,0,0,1');
+  await send(chanCb('tv:ab12cd:9', 5004));
+  check('گزینهٔ خارج از بازه رد می‌شود', get('topic_vote').round.votes.join() === '2,0,0,1');
+  store.delete('topic_vote');
+  await send(chanCb('tv:ab12cd:0', 5004));
+  check('بدون دور فعال: پیام بسته‌بودن', ans().text.includes('بسته'));
+
+  env.TOPIC_VOTE_MAX_PER_DAY = '10';
+  set('topic_vote', { round: { ...rnd(), day: { d: new Date(Date.now() + 210 * 60000).toISOString().slice(0, 10), n: 10 } } });
+  await send(chanCb('tv:ab12cd:2', 5005));
+  check('سقف روزانهٔ رأی', ans().text.includes('ظرفیت') && get('topic_vote').round.votes[2] === 0);
+  delete env.TOPIC_VOTE_MAX_PER_DAY;
+
+  // دکمهٔ «کاندید رأی» برای ادمین
+  set('tips', [{ id: 'tip-1-9', chat_id: 9, user: 'u', text: 'یک سوژهٔ آموزشی خوب برای رأی', status: 'new' }]);
+  await send(msg('/tips'));
+  const kb = last('sendMessage').body.reply_markup.inline_keyboard.flat().map(b => b.callback_data);
+  check('/tips: دکمهٔ کاندید رأی', kb.includes('tipvote:tip-1-9') && kb.includes('tipok:tip-1-9'));
+  check('دکمهٔ tipvote کوتاه‌تر از ۶۴ بایت', kb.every(d => new TextEncoder().encode(d).length <= 64));
+  await send(cb('tipvote:tip-1-9'));
+  check('tipvote: وضعیت candidate', get('tips')[0].status === 'candidate');
+  await send(cb('tipvote:tip-1-9'));
+  check('tipvote دوباره: تغییری نمی‌کند', get('tips')[0].status === 'candidate' && last('answerCallbackQuery').body.text.includes('candidate'));
+  await send(cb('tipvote:nope'));
+  check('tipvote ناموجود: خطا', last('answerCallbackQuery').body.text.includes('پیدا نشد'));
+  await send({ callback_query: { id: 'x', data: 'tipvote:tip-1-9', from: { id: 777 } } });
+  check('غیرادمین نمی‌تواند کاندید کند', last('answerCallbackQuery').body.text.includes('دسترسی'));
+}
+
 console.log(`\n${passed} تست Worker با موفقیت گذشت ✅`);

@@ -258,6 +258,10 @@ async function handleCallback(cb, env, BASE, CHANNEL_ID, ADMIN_ID) {
     await handleLearnCallback(cb, env, BASE);
     return;
   }
+  if (String(cb.data || '').startsWith('tv:')) {
+    await handleTopicVote(cb, env, BASE);
+    return;
+  }
   if (Number(cb.from?.id) !== ADMIN_ID) {
     await answerCallback(BASE, cb.id, '⛔️ دسترسی ندارید', true);
     return;
@@ -281,6 +285,32 @@ async function handleCallback(cb, env, BASE, CHANNEL_ID, ADMIN_ID) {
   const autoChoice = parseAutoChoice(data);
   if (autoChoice !== null) {
     await setAutoPublish(env, BASE, ADMIN_ID, cbId, autoChoice);
+    return;
+  }
+
+  if (action === 'tipvote') {
+    const tips = await getJSON(env, 'tips', []);
+    const tip = tips.find(t => t && t.id === itemHash);
+    if (!tip) {
+      await answerCallback(BASE, cbId, '❌ سوژه پیدا نشد', true);
+      return;
+    }
+    if (tip.status !== 'new') {
+      await answerCallback(BASE, cbId, `ℹ️ وضعیت فعلی: ${tip.status}`, true);
+      return;
+    }
+    tip.status = 'candidate';
+    tip.reviewed_at = new Date().toISOString();
+    await saveJSON(env, 'tips', tips);
+    await answerCallback(BASE, cbId, '🗳 کاندید رأی‌گیری بعدی شد');
+    if (cb.message && cb.message.message_id) {
+      try {
+        await telegramCall(BASE, 'editMessageReplyMarkup', {
+          chat_id: ADMIN_ID, message_id: cb.message.message_id,
+          reply_markup: { inline_keyboard: [] },
+        });
+      } catch (e) { /* نادیده */ }
+    }
     return;
   }
 
@@ -922,6 +952,65 @@ async function handleLearnCallback(cb, env, BASE, now = Date.now()) {
   }
 }
 
+// ───────── 🗳 رأی‌گیری موضوع پست آموزشی (دکمه‌های زیر پست کانال؛ دور را pipeline باز و بسته می‌کند) ─────────
+function topicVoteKeyboard(rnd) {
+  const votes = Array.isArray(rnd.votes) ? rnd.votes : [];
+  return {
+    inline_keyboard: (rnd.options || []).map((o, i) => {
+      const n = Number(votes[i]) || 0;
+      const label = `${faNum(i + 1)}. ${o.t}` + (n ? ` · ${faNum(n)}` : '');
+      return [{ text: clip(label, 60), callback_data: `tv:${rnd.id}:${i}` }];
+    }),
+  };
+}
+
+async function handleTopicVote(cb, env, BASE, now = Date.now()) {
+  const parts = String(cb.data || '').split(':');
+  const rid = parts[1];
+  const idx = Number(parts[2]);
+  const uid = cb.from && cb.from.id;
+  const st = await getJSON(env, 'topic_vote', {});
+  const rnd = st && st.round;
+  if (!rnd || rnd.id !== rid) {
+    await answerCallback(BASE, cb.id, 'این رأی‌گیری بسته شده است.', true);
+    return;
+  }
+  if (!uid || !Number.isInteger(idx) || idx < 0 || idx >= (rnd.options || []).length) {
+    await answerCallback(BASE, cb.id, 'گزینهٔ نامعتبر.', true);
+    return;
+  }
+  if (!rnd.voters || typeof rnd.voters !== 'object') rnd.voters = {};
+  if (!Array.isArray(rnd.votes) || rnd.votes.length !== rnd.options.length) rnd.votes = rnd.options.map(() => 0);
+  const prev = rnd.voters[String(uid)];
+  if (prev === idx) {
+    await answerCallback(BASE, cb.id, 'رأی تو برای همین گزینه قبلاً ثبت شده ✅');
+    return;
+  }
+  const day = learnToday(now, env);
+  if (!rnd.day || rnd.day.d !== day) rnd.day = { d: day, n: 0 };
+  const cap = Math.max(10, Number(env.TOPIC_VOTE_MAX_PER_DAY) || 150);
+  if (rnd.day.n >= cap) {
+    await answerCallback(BASE, cb.id, 'ظرفیت رأی‌گیری امروز پر شده؛ فردا دوباره امتحان کن.', true);
+    return;
+  }
+  if (Number.isInteger(prev) && prev >= 0 && prev < rnd.votes.length) rnd.votes[prev] = Math.max(0, rnd.votes[prev] - 1);
+  rnd.votes[idx] = (Number(rnd.votes[idx]) || 0) + 1;
+  rnd.voters[String(uid)] = idx;
+  rnd.day.n++;
+  const ids = Object.keys(rnd.voters);
+  if (ids.length > 3000) for (const k of ids.slice(0, ids.length - 3000)) delete rnd.voters[k];   // سقف حافظه
+  await saveJSON(env, 'topic_vote', st);
+  await answerCallback(BASE, cb.id, Number.isInteger(prev) ? '✅ رأی تغییر کرد' : '✅ رأی ثبت شد');
+  const m = cb.message;
+  if (m && m.chat && m.message_id) {
+    try {
+      await telegramCall(BASE, 'editMessageReplyMarkup', {
+        chat_id: m.chat.id, message_id: m.message_id, reply_markup: topicVoteKeyboard(rnd),
+      });
+    } catch (e) { /* پیام عوض نشده/محدودیت نرخ: رأی ثبت شده است */ }
+  }
+}
+
 async function handlePublicMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
   const text = (msg.text || '').trim();
   const chat = msg.chat || {};
@@ -1019,7 +1108,7 @@ async function handlePublicMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
         { inline_keyboard: [[
           { text: '✅ انتشار', callback_data: `tipok:${tip.id}` },
           { text: '❌ رد', callback_data: `tipno:${tip.id}` },
-        ]] });
+        ], [{ text: '🗳 کاندید رأی', callback_data: `tipvote:${tip.id}` }]] });
     }
     return;
   }
@@ -1526,7 +1615,7 @@ async function handleMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
         { inline_keyboard: [[
           { text: '✅ انتشار', callback_data: `tipok:${tip.id}` },
           { text: '❌ رد', callback_data: `tipno:${tip.id}` },
-        ]] });
+        ], [{ text: '🗳 کاندید رأی', callback_data: `tipvote:${tip.id}` }]] });
     }
   } else if (text === '/backup') {
     await sendBackup(env, BASE, ADMIN_ID);
@@ -2591,7 +2680,7 @@ async function sendBackup(env, BASE, ADMIN_ID) {
     const keys = {};
     const names = ['state', 'seen', 'pending', 'approved', 'published', 'source_stats',
       'feed_health', 'run_log', 'brief_state', 'views_state', 'weekly_state', 'stories',
-      'reactions', 'edu_state', 'digest_state', 'arxiv_state', 'subscribers', 'tips', 'tip_rate'];
+      'reactions', 'edu_state', 'digest_state', 'arxiv_state', 'subscribers', 'tips', 'tip_rate', 'tool_state', 'topic_vote'];
     for (const key of names) {
       const value = await getJSON(env, key, null);
       if (value !== null) keys[key] = value;

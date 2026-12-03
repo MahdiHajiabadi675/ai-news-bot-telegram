@@ -2450,4 +2450,113 @@ check("sync_course: با تغییر درس دوباره می‌نویسد", lear
 learn.COURSE[:] = _orig_course
 learn.sync_course()
 
+# ── 🛠 ابزار رایگان هفته ──
+print("Tool of the week:")
+from src import tool_of_week  # noqa: E402
+
+tool_of_week.send_message = lambda chat, text, **kw: (_sent.append((chat, text, kw)), {"ok": True, "result": {"message_id": 5}})[1]
+tool_of_week.CHANNEL_ID = "@chan"
+tool_of_week.DRY_RUN = False
+tool_of_week.TOOL_ENABLED = True
+tool_of_week.TOOL_DAY = 2
+tool_of_week.TOOL_HOUR = 12
+tool_of_week.DISPLAY_TZ_OFFSET_MIN = 210
+tool_of_week.EDU_PUBLISH_HOURS = (19, 20, 21, 22)
+_wed = _dt(2026, 11, 25, 8, 40)  # چهارشنبه ۱۲:۱۰ تهران
+_sent.clear(); _store.pop("tool_state", None)
+tool_of_week.maybe_post({}, now=_dt(2026, 11, 24, 8, 40))
+check("tool: روز غیر از چهارشنبه نمی‌فرستد", not _sent)
+tool_of_week.maybe_post({}, now=_dt(2026, 11, 25, 3, 0))
+check("tool: ساعت غیرمجاز نمی‌فرستد", not _sent)
+tool_of_week.maybe_post({}, now=_wed)
+check("tool: چهارشنبه ۱۲ می‌فرستد", len(_sent) == 1 and "ابزار رایگان هفته" in _sent[0][1])
+tool_of_week.maybe_post({}, now=_wed + _td(hours=1))
+check("tool: همان روز دوباره نمی‌فرستد", len(_sent) == 1)
+tool_of_week.maybe_post({}, now=_wed + _td(days=7))
+check("tool: هفتهٔ بعد ابزار بعدی", len(_sent) == 2 and _sent[0][1] != _sent[1][1] and _store["tool_state"]["count"] == 2)
+check("tool: همهٔ ابزارها لینک https معتبر و متن HTML متوازن", all(t[1].startswith("https://") and tool_of_week.format_post(i).count("<b>") == tool_of_week.format_post(i).count("</b>") for i, t in enumerate(tool_of_week.TOOLS)))
+check("tool: نام ابزار یکتا", len({t[0] for t in tool_of_week.TOOLS}) == len(tool_of_week.TOOLS))
+_sent.clear(); _store.pop("tool_state", None)
+tool_of_week.maybe_post({"paused": True}, now=_wed)
+tool_of_week.maybe_post({"tool_enabled": False}, now=_wed)
+check("tool: pause و خاموش‌بودن احترام گذاشته می‌شود", not _sent)
+
+# ── 🗳 رأی‌گیری موضوع پست آموزشی ──
+print("Topic vote:")
+from src import topic_vote as tv  # noqa: E402
+from src import tips as _tips_mod  # noqa: E402
+
+tv.send_message = lambda chat, text, **kw: (_sent.append((chat, text, kw)), {"ok": True, "result": {"message_id": 77}})[1]
+_edits = []
+tv.edit_message_reply_markup = lambda mid, kb, chat_id=None: (_edits.append((mid, kb)), {"ok": True})[1]
+tv.CHANNEL_ID = "@chan"; tv.DRY_RUN = False; tv.TOPIC_VOTE_ENABLED = True
+tv.TOPIC_VOTE_HOUR = 12; tv.TOPIC_VOTE_DAYS = 7; tv.TOPIC_VOTE_MIN_VOTES = 3
+tv.DISPLAY_TZ_OFFSET_MIN = 210; tv.EDU_PUBLISH_HOURS = (19, 20, 21, 22)
+_v0 = _dt(2026, 11, 26, 8, 40)  # ۱۲:۱۰ تهران
+for _k in ("topic_vote", "edu_state"):
+    _store.pop(_k, None)
+_store["tips"] = [
+    {"id": "t1", "text": "آموزش استفاده از هوش مصنوعی برای نوشتن پایان‌نامه", "status": "candidate"},
+    {"id": "t2", "text": "سوژهٔ رد شده که نباید بیاید", "status": "rejected"},
+    {"id": "t3", "text": "خیلی کوتاه", "status": "candidate"},
+]
+_sent.clear()
+tv.maybe_run({}, now=_dt(2026, 11, 26, 3, 0))
+check("vote: خارج از ساعت مجاز دور باز نمی‌شود", not _sent and "topic_vote" not in _store)
+tv.maybe_run({}, now=_v0)
+_r = _store["topic_vote"]["round"]
+check("vote: دور باز شد با ۴ گزینه و پیام کانال", len(_r["options"]) == 4 and len(_sent) == 1 and _r["message_id"] == 77)
+check("vote: سوژهٔ کاندیدشده اول و ردشده/خیلی‌کوتاه نیست", _r["options"][0]["src"] == "tip" and not any("رد شده" in o["t"] or o["t"] == "خیلی کوتاه" for o in _r["options"]))
+check("vote: گزینه‌ها یکتا", len({o["t"] for o in _r["options"]}) == 4)
+_kb = _sent[0][2]["reply_markup"]["inline_keyboard"]
+check("vote: callback_data کوتاه‌تر از ۶۴ بایت و قالب tv:", all(len(r[0]["callback_data"].encode()) <= 64 and r[0]["callback_data"].startswith("tv:") for r in _kb) and len(_kb) == 4)
+check("vote: سوژهٔ استفاده‌شده used می‌شود", next(t for t in _store["tips"] if t["id"] == "t1")["status"] == "used")
+tv.maybe_run({}, now=_v0 + _td(hours=1))
+check("vote: دور فعال تکرار نمی‌شود", len(_sent) == 1)
+# رأی‌ها را مثل Worker شبیه‌سازی کن
+_store["topic_vote"]["round"]["votes"] = [1, 4, 0, 1]
+tv.maybe_run({}, now=_v0 + _td(days=3))
+check("vote: قبل از پایان دور بسته نمی‌شود", len(_sent) == 1)
+tv.maybe_run({}, now=_v0 + _td(days=7))
+_winner = _r["options"][1]["t"]
+check("vote: پایان دور: برنده در edu_state.topic_override", _store["edu_state"]["topic_override"]["text"] == _winner)
+check("vote: دکمه‌های پیام قدیمی برداشته شد", _edits and _edits[-1][1] == {"inline_keyboard": []})
+check("vote: نتیجه در کانال اعلام شد", any("نتیجهٔ رأی‌گیری" in x[1] and _winner[:10] in x[1] for x in _sent))
+check("vote: دور جدید باز شد و آیدی متفاوت است", _store["topic_vote"]["round"] and _store["topic_vote"]["round"]["id"] != _r["id"])
+# کمتر از حداقل رأی
+_store["topic_vote"]["round"]["votes"] = [1, 1, 0, 0]
+_store.pop("edu_state", None)
+tv.maybe_run({}, now=_v0 + _td(days=14))
+check("vote: رأی ناکافی برنده ندارد", "edu_state" not in _store and _store["topic_vote"]["last"]["winner"] is None)
+# تساوی → گزینهٔ اول
+_tie = {"options": [{"t": "A"}, {"t": "B"}], "votes": [1, 1]}
+check("vote: تساوی زیر حداقل رأی برنده ندارد", tv.winner_of(_tie)[0] is None)
+_tie["votes"] = [3, 3]
+check("vote: تساوی (حداقل رأی رعایت‌شده) گزینهٔ اول", tv.winner_of(_tie)[0]["t"] == "A")
+# edu_post از override استفاده می‌کند و بعد پاک می‌شود
+_now_o = _dt(2026, 11, 26, 8, 0)
+check("override: موضوع معتبر", tv.override_topic({"topic_override": {"text": "موضوع X", "set_at": _now_o.isoformat() + "Z"}}, _now_o + _td(days=1)) == "موضوع X")
+check("override: بعد از ۴ روز منقضی", tv.override_topic({"topic_override": {"text": "موضوع X", "set_at": _now_o.isoformat() + "Z"}}, _now_o + _td(days=5)) is None)
+check("override: بدون مقدار None", tv.override_topic({}, _now_o) is None)
+tv.TOPIC_VOTE_ENABLED = False
+_sent.clear(); _store.pop("topic_vote", None)
+tv.maybe_run({}, now=_v0)
+tv.TOPIC_VOTE_ENABLED = True
+check("vote: خاموش‌بودن احترام گذاشته می‌شود", not _sent)
+
+# موضوع برندهٔ رأی‌گیری در پست آموزشی بعدی مصرف می‌شود
+_descs = []
+_saved_gen, _saved_kvput = _edu.generate, _edu.cloudflare_kv.put
+_edu.generate = lambda desc, recent, accept=None, use_gemini=True: (_descs.append(desc), dict(_good))[1]
+_edu.cloudflare_kv.put = lambda k, v: True
+_edu.OPENROUTER_API_KEY = "x"
+_est = {"topic_override": {"text": "موضوع رأی‌گیری ویژه", "set_at": "2026-11-26T08:00:00Z"}}
+_edu._generate(_est, _dt(2026, 11, 27, 8, 0), force=True)
+check("edu: موضوع برندهٔ رأی‌گیری در پرامپت می‌آید", _descs and "موضوع رأی‌گیری ویژه" in _descs[-1])
+check("edu: بعد از ساخت موفق مصرف می‌شود و تگ انتخاب_مخاطبان", "topic_override" not in _est and _est["queue"][-1]["tag"] == "انتخاب_مخاطبان")
+_est2 = {"topic_override": {"text": "قدیمی", "set_at": "2026-11-01T08:00:00Z"}}
+_edu._generate(_est2, _dt(2026, 11, 27, 8, 0), force=True)
+check("edu: override منقضی نادیده گرفته و پاک می‌شود", "قدیمی" not in _descs[-1] and "topic_override" not in _est2)
+_edu.generate, _edu.cloudflare_kv.put = _saved_gen, _saved_kvput
+
 print(f"\n{_passed} تست با موفقیت گذشت ✅")

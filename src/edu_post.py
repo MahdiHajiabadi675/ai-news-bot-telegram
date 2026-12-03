@@ -861,6 +861,15 @@ def _generate(est, now_utc, force=False):
             return
 
     tag, desc = pick_category(ordinal)
+    # 🗳 موضوع برندهٔ رأی‌گیری مخاطبان (src/topic_vote.py) بر دستهٔ نوبتی مقدم است
+    from . import topic_vote
+    voted = topic_vote.override_topic(est, now_utc)
+    if voted:
+        tag = "انتخاب_مخاطبان"
+        desc = (f"A practical post about this exact topic, chosen by the channel readers' vote: \"{voted}\". "
+                "Keep it concrete and useful for a beginner.")
+    elif est.get("topic_override"):
+        est.pop("topic_override", None)  # منقضی شده
     recent = [r.get("title", "") for r in est.get("recent", []) if isinstance(r, dict)]
     raw = generate(desc, recent, accept=lambda r: _validate_logged(r, recent), use_gemini=gemini_ok)
     if gemini_ok and _RUN.get("gemini_calls"):
@@ -878,6 +887,8 @@ def _generate(est, now_utc, force=False):
 
     via = f"{_RUN.get('provider') or '?'}/{_RUN.get('model') or '?'}"
     queue.append({"post": post, "tag": tag, "slot": slot, "via": via, "made_at": now_utc.isoformat() + "Z"})
+    if voted:
+        est.pop("topic_override", None)  # مصرف شد
     est["queue"] = queue
     est["last_slot"] = slot
     est["tries_slot"], est["tries"], est["last_try_at"] = slot, 0, None

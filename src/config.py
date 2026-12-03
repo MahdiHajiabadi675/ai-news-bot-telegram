@@ -161,6 +161,18 @@ SITE_URL = (os.getenv("SITE_URL", "") or "").strip()
 PROMO_ENABLED = os.getenv("PROMO_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
 PROMO_EVERY_DAYS = max(1, _int_env("PROMO_EVERY_DAYS", 3))  # هر چند روز یک‌بار
 PROMO_HOUR = _int_env("PROMO_HOUR", 18)                      # ساعت به وقت ایران
+# 🛠 ابزار رایگان هفته (src/tool_of_week.py): هفته‌ای یک پست، روز پایتون (دوشنبه=0)
+TOOL_ENABLED = os.getenv("TOOL_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
+TOOL_DAY = _int_env("TOOL_DAY", 2)      # چهارشنبه
+TOOL_HOUR = _int_env("TOOL_HOUR", 12)   # ساعت به وقت ایران
+
+# 🗳 رأی‌گیری موضوع پست آموزشی (src/topic_vote.py): هر TOPIC_VOTE_DAYS روز یک دور
+TOPIC_VOTE_ENABLED = os.getenv("TOPIC_VOTE_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
+TOPIC_VOTE_DAYS = max(2, _int_env("TOPIC_VOTE_DAYS", 7))
+TOPIC_VOTE_HOUR = _int_env("TOPIC_VOTE_HOUR", 12)
+TOPIC_VOTE_MIN_VOTES = max(1, _int_env("TOPIC_VOTE_MIN_VOTES", 3))   # کمتر از این: برنده‌ای اعلام نمی‌شود
+TOPIC_VOTE_MAX_PER_DAY = max(10, _int_env("TOPIC_VOTE_MAX_PER_DAY", 150))  # سقف رأی‌های روزانه (بودجهٔ نوشتن KV)
+
 BOT_USERNAME = (os.getenv("BOT_USERNAME", "") or "").strip().lstrip("@")  # اگر خالی باشد با getMe پیدا می‌شود
 
 BRIEF_ENABLED = os.getenv("BRIEF_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")

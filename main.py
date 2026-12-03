@@ -46,6 +46,8 @@ from src import brief
 from src import views
 from src import weekly
 from src import promo
+from src import tool_of_week
+from src import topic_vote
 from src import storylines
 from src import backup
 from src import translator
@@ -433,6 +435,10 @@ def _run(force=False):
 
     # 9.5 📣 تبلیغ دوره‌ای پلتفرم (هر چند روز یک‌بار، ساعت ثابت؛ بدون SITE_URL خاموش)
     state = _safe("promo", promo.maybe_post, state, force=force, default=state)
+
+    # 9.6 🛠 ابزار رایگان هفته + 🗳 رأی‌گیری موضوع پست آموزشی (بدون مدل)
+    state = _safe("tool_of_week", tool_of_week.maybe_post, state, default=state)
+    state = _safe("topic_vote", topic_vote.maybe_run, state, default=state)
 
     # 10. Save state
     state = set_stage(state, "waiting")

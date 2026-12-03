@@ -25,7 +25,7 @@ KEYS = (
     "state", "seen", "pending", "approved", "published", "source_stats",
     "feed_health", "run_log", "brief_state", "views_state", "weekly_state",
     "stories", "reactions", "edu_state", "digest_state", "arxiv_state",
-    "subscribers", "tips", "tip_rate",
+    "subscribers", "tips", "tip_rate", "tool_state", "topic_vote",
 )
 
 
