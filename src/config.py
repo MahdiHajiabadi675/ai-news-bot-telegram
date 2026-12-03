@@ -242,6 +242,9 @@ AUTO_REJECT_THRESHOLD = 30
 # نمایش متن اصلی (انگلیسی) زیر ترجمه فارسی در کانال
 SHOW_ORIGINAL_TEXT = os.getenv("SHOW_ORIGINAL_TEXT", "true").lower() == "true"
 
+# 🔎 نشان اعتبار (تأییدشده/احتمالی/شایعه) زیر هر خبر
+TRUST_BADGE_ENABLED = os.getenv("TRUST_BADGE_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
+
 # امضای کوتاه انتهای هر پست (اختیاری) — برای رشد ارگانیک؛ متن ساده، مثلاً «@your_channel»
 CHANNEL_SIGNATURE = (os.getenv("CHANNEL_SIGNATURE", "") or "").strip()
 

@@ -2559,4 +2559,29 @@ _edu._generate(_est2, _dt(2026, 11, 27, 8, 0), force=True)
 check("edu: override منقضی نادیده گرفته و پاک می‌شود", "قدیمی" not in _descs[-1] and "topic_override" not in _est2)
 _edu.generate, _edu.cloudflare_kv.put = _saved_gen, _saved_kvput
 
+# ── 🔎 نشان اعتبار و ✏️ اصلاحیه در قالب پست ──
+print("Trust badge & correction format:")
+from src import formatting as _fmt  # noqa: E402
+from src import bale as _bale_mod  # noqa: E402
+
+_base_item = {"id": "tb1", "source": "Wired AI", "title_fa": "عنوان", "summary_fa": "خلاصهٔ خبر", "title": "T", "summary": "S",
+              "lang": "en", "translated": True, "link": "https://x.test/a", "hashtags": ["AI"], "category": "other"}
+_t = _fmt.format_message({**_base_item, "confidence": "confirmed", "corroborated_by": 2})
+check("badge: تأییدشده با چند منبع", "🔎 اعتبار: ✅ تأییدشده · چند منبع مستقل" in _t)
+check("badge: تأییدشده با منبع معتبر", "✅ تأییدشده · منبع معتبر" in _fmt.format_message({**_base_item, "confidence": "confirmed", "corroborated_by": 0}))
+check("badge: احتمالی", "🟡 احتمالی" in _fmt.format_message({**_base_item, "confidence": "likely"}))
+_tr = _fmt.format_message({**_base_item, "confidence": "rumor"})
+check("badge: شایعه‌نما کنار هشدار قبلی", "⚠️ تأییدنشده (شایعه‌نما)" in _tr and "تایید رسمی نشده است" in _tr)
+check("badge: فست‌ترک = اعلام رسمی", "اعلام رسمی" in _fmt.format_message({**_base_item, "confidence": "confirmed", "category": "fast_track"}))
+check("badge: بدون confidence یا منبع نمی‌آید", "🔎" not in _fmt.format_message({**_base_item}) and "🔎" not in _fmt.format_message({**_base_item, "confidence": "likely", "source": ""}))
+_fmt.TRUST_BADGE_ENABLED = False
+check("badge: TRUST_BADGE_ENABLED=false", "🔎" not in _fmt.format_message({**_base_item, "confidence": "likely"}))
+_fmt.TRUST_BADGE_ENABLED = True
+_long = {**_base_item, "confidence": "likely", "summary_fa": "ا" * 3000}
+check("badge: پست بلند همچنان زیر سقف تلگرام", len(_fmt.format_message(_long)) <= _fmt.TG_LIMIT)
+_c = _fmt.format_message({**_base_item, "confidence": "likely", "correction": {"text": "نام <شرکت> اشتباه بود", "at": "2026-11-29T10:00:00Z"}})
+check("correction: بالای خلاصه و escape‌شده", "🔴 <b>اصلاحیه:</b> نام &lt;شرکت&gt; اشتباه بود" in _c and _c.index("اصلاحیه") < _c.index("خلاصهٔ خبر"))
+check("correction: خالی یا نامعتبر نادیده گرفته می‌شود", "اصلاحیه" not in _fmt.format_message({**_base_item, "correction": {"text": "  "}}) and "اصلاحیه" not in _fmt.format_message({**_base_item, "correction": "x"}))
+check("bale: نشان اعتبار در آینهٔ بله", "🔎 اعتبار: 🟡 احتمالی" in _bale_mod.format_bale_message({**_base_item, "confidence": "likely"}))
+
 print(f"\n{_passed} تست با موفقیت گذشت ✅")

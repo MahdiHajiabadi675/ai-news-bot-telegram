@@ -273,7 +273,7 @@ async function handleCallback(cb, env, BASE, CHANNEL_ID, ADMIN_ID) {
   const itemHash = parts[1] || '';
 
   // دکمه‌های منوی /start → همان دستورها را اجرا می‌کنند
-  const menuCommands = ['status', 'pending', 'sources', 'feeds', 'runs', 'stats', 'clear', 'auto', 'top', 'weekly', 'backup', 'tips', 'dashboard', 'ask', 'quizboard', 'promo', 'learn'];
+  const menuCommands = ['status', 'pending', 'sources', 'feeds', 'runs', 'stats', 'clear', 'auto', 'top', 'weekly', 'backup', 'tips', 'dashboard', 'ask', 'quizboard', 'promo', 'learn', 'correct'];
   if (action === 'cmd' && menuCommands.includes(itemHash)) {
     await answerCallback(BASE, cbId);
     await handleMessage({ text: '/' + itemHash, chat: { id: ADMIN_ID } }, env, BASE, CHANNEL_ID, ADMIN_ID);
@@ -285,6 +285,11 @@ async function handleCallback(cb, env, BASE, CHANNEL_ID, ADMIN_ID) {
   const autoChoice = parseAutoChoice(data);
   if (autoChoice !== null) {
     await setAutoPublish(env, BASE, ADMIN_ID, cbId, autoChoice);
+    return;
+  }
+
+  if (action === 'crp' || action === 'crok' || action === 'crno') {
+    await handleCorrectionCallback(cb, action, itemHash, env, BASE, CHANNEL_ID, ADMIN_ID);
     return;
   }
 
@@ -1157,6 +1162,12 @@ async function handleMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
     }
   }
 
+  // متن اصلاحیه (بعد از انتخاب پست در /correct)
+  if (state._correcting_pub && text && !text.startsWith('/')) {
+    await captureCorrection(env, BASE, CHANNEL_ID, ADMIN_ID, state._correcting_pub, text);
+    return;
+  }
+
   // ویرایش خلاصهٔ پست منتشرشده (بعد از /editlast)
   if (state._editing_pub && text && !text.startsWith('/')) {
     await applyPublishedEdit(env, BASE, CHANNEL_ID, ADMIN_ID, state._editing_pub, text);
@@ -1192,12 +1203,10 @@ async function handleMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
       '<code>/status</code> · <code>/pending</code> · <code>/stats</code> — وضعیت، صف تایید، آمار\n' +
       '<code>/auto</code> · <code>/edu</code> · <code>/promo</code> — خودکار، آموزشی، تبلیغ سایت\n' +
       '<code>/pause</code> · <code>/resume</code> · <code>/clear</code> — توقف، ادامه، پاک‌کردن صف\n' +
-      '<code>/undo</code> · <code>/editlast</code> · <code>/welcome</code> — حذف/ویرایش آخرین پست، خوش‌آمد\n' +
+      '<code>/undo</code> · <code>/editlast</code> · <code>/correct</code> · <code>/welcome</code> — حذف، ویرایش، اصلاحیه، خوش‌آمد\n' +
       '<code>/sources</code> · <code>/feeds</code> · <code>/runs</code> — منابع، فیدها، اجراها\n' +
       '<code>/dashboard</code> · <code>/top</code> · <code>/weekly</code> · <code>/quizboard</code> — داشبورد، پربازدید، هفتگی، جدول کوییز\n' +
-      '<code>/ask</code> کلمه — جست‌وجو در آرشیو · <code>/learn</code> — مسیر یادگیری\n\n' +
-      '━━━━━━━━━━━━━━\n' +
-      '💡 <i>از دکمه‌های زیر هم می‌توانی استفاده کنی.</i>',
+      '<code>/ask</code> کلمه — جست‌وجو در آرشیو · <code>/learn</code> — مسیر یادگیری',
       {
         inline_keyboard: [
           [
@@ -1236,6 +1245,7 @@ async function handleMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
             { text: '⏸ خاموش', callback_data: 'auto_off' }
           ],
           [
+            { text: '✏️ اصلاحیهٔ پست', callback_data: 'cmd:correct' },
             { text: '🧹 پاک‌کردن صف', callback_data: 'cmd:clear' }
           ],
           ...(channelHandle ? [[{
@@ -1384,6 +1394,8 @@ async function handleMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
           { text: '↩️ انصراف', callback_data: 'undo_no' },
         ]] });
     }
+  } else if (/^\/correct\b/i.test(text)) {
+    await listCorrectable(env, BASE, ADMIN_ID);
   } else if (/^\/editlast/i.test(text)) {
     const { item } = await lastPublishedItem(env);
     if (!item) {
@@ -2003,6 +2015,28 @@ function whyItMatters(item, env) {
   return WHY_TEXT[item.category] || '';
 }
 
+const TRUST_LABELS = { confirmed: '✅ تأییدشده', likely: '🟡 احتمالی', rumor: '⚠️ تأییدنشده (شایعه‌نما)' };
+
+/** نشان اعتبار؛ معادل trust_badge در src/formatting.py */
+function trustBadge(item, env) {
+  if (String(env?.TRUST_BADGE_ENABLED ?? 'true').toLowerCase() === 'false' || !item.source) return '';
+  const label = TRUST_LABELS[item.confidence];
+  if (!label) return '';
+  let basis;
+  if (item.category === 'fast_track') basis = 'اعلام رسمی';
+  else if (item.confidence === 'confirmed') basis = (Number(item.corroborated_by) || 0) >= 2 ? 'چند منبع مستقل' : 'منبع معتبر';
+  else if (item.confidence === 'likely') basis = 'منبع واحد، هنوز تأیید مستقل نشده';
+  else basis = 'تأیید رسمی نشده';
+  return `${label} · ${basis}`;
+}
+
+/** خط اصلاحیهٔ علنی بالای پست */
+function correctionBlock(item) {
+  const c = item.correction;
+  if (!c || !String(c.text || '').trim()) return '';
+  return `🔴 <b>اصلاحیه:</b> ${escapeHtml(clip(String(c.text).replace(/\s+/g, ' ').trim(), 300))}\n\n`;
+}
+
 /** ساخت پیام با طول‌های مشخص — تنها جایی که HTML کانال تولید می‌شود.
  * برش نهایی هرگز روی HTML انجام نمی‌شود (تگ نصفه = خطای 400 تلگرام).
  */
@@ -2043,7 +2077,9 @@ function renderChannelMessage(item, env, summaryLen, showOriginal, tagCount = -1
     if (rows.length) background = `\n\n🧵 <b>پیش‌زمینه</b>\n${rows.join('\n')}`;
   }
 
-  let text = `${emoji} <b>${title}</b>\n${divider}\n\n${summary}${why}${background}${original}\n\n${divider}\n`;
+  let text = `${emoji} <b>${title}</b>\n${divider}\n\n${correctionBlock(item)}${summary}${why}${background}${original}\n\n${divider}\n`;
+  const badge = trustBadge(item, env);
+  if (badge) text += `🔎 اعتبار: ${escapeHtml(badge)}\n`;
   const link = safeLink(item.link);
   text += link ? `📰 منبع: <a href="${link}">${source}</a>` : `📰 منبع: ${source}`;
   if (hashtags) text += `\n🏷️ ${hashtags}`;
@@ -2085,7 +2121,7 @@ function formatChannelMessage(item, env) {
 }
 
 // ───────── آینهٔ بله: فقط ارسال؛ شکست = حذف (بدون صف و بدون تلاش مجدد) ─────────
-function formatBaleMessage(item) {
+function formatBaleMessage(item, env) {
   const untranslated = item.translated === false;
   let emoji = item.admin_action === 'featured' ? '⭐️' : item.importance === 'high' ? '🔥' : '🤖';
   if (item.category === 'fast_track') emoji = '📡';
@@ -2093,6 +2129,8 @@ function formatBaleMessage(item) {
   const summary = clip(item.summary_fa, 700);
   if (summary) lines.push(summary, '');
   if (item.lang && item.lang !== 'fa' && !untranslated && item.title) lines.push(`🌐 ${clip(item.title, 150)}`, '');
+  const baleBadge = trustBadge(item, env);
+  if (baleBadge) lines.push(`🔎 اعتبار: ${baleBadge}`);
   lines.push(`📰 منبع: ${item.source || ''}`);
   if (item.link) lines.push(`🔗 ${item.link}`);
   const tags = (item.hashtags || []).map(h => '#' + h).join(' ');
@@ -2112,7 +2150,7 @@ async function sendBale(env, item) {
     const res = await fetch(`https://tapi.bale.ai/bot${token}/sendMessage`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: chat, text: formatBaleMessage(item) }),
+      body: JSON.stringify({ chat_id: chat, text: formatBaleMessage(item, env) }),
       signal: ctrl.signal,
     });
     clearTimeout(timer);
@@ -2538,6 +2576,149 @@ async function doUndo(env, BASE, CHANNEL_ID, ADMIN_ID) {
   return true;
 }
 
+/** دکمهٔ «فرستادن به دوست» یک پست منتشرشده (ویرایش متن دکمه‌ها را برمی‌دارد؛ باید دوباره گذاشته شود) */
+function shareKeyboardFor(env, CHANNEL_ID, item) {
+  if (String(env.SHARE_BUTTON_ENABLED || 'true').toLowerCase() === 'false' || !item.message_id) return undefined;
+  const handle = String(CHANNEL_ID || '').startsWith('@') ? String(CHANNEL_ID).slice(1) : '';
+  const link = handle ? `https://t.me/${handle}/${item.message_id}` : (item.link || '');
+  if (!link) return undefined;
+  const share = `https://t.me/share/url?url=${encodeURIComponent(link)}` +
+    `&text=${encodeURIComponent(String(item.title_fa || item.title || 'خبر AI').slice(0, 120))}`;
+  return { inline_keyboard: [[{ text: '📤 فرستادن به دوست', url: share }]] };
+}
+
+// ───────── ✏️ اصلاحیهٔ علنی پست‌های منتشرشده (/correct) ─────────
+const CORRECT_WINDOW_MS = 7 * 24 * 3600 * 1000;
+const CORRECTION_MAX = 300;
+
+async function listCorrectable(env, BASE, ADMIN_ID) {
+  const log = await getJSON(env, 'published', []);
+  const now = Date.now();
+  const rows = [];
+  for (let i = log.length - 1; i >= 0 && rows.length < 8; i--) {
+    const p = log[i];
+    if (!p || !p.published || p.deleted || !p.message_id || p.source == null) continue;
+    const at = Date.parse(p.published_at || '');
+    if (!Number.isFinite(at) || now - at > CORRECT_WINDOW_MS) continue;
+    rows.push(p);
+  }
+  if (!rows.length) {
+    await sendMessage(BASE, ADMIN_ID, '✏️ خبری برای اصلاحیه نیست (فقط خبرهای ۷ روز اخیر).');
+    return;
+  }
+  await sendMessage(BASE, ADMIN_ID,
+    '✏️ <b>اصلاحیهٔ علنی</b>\nکدام پست؟ یک خط «🔴 اصلاحیه» بالای همان پست در کانال اضافه می‌شود.',
+    { inline_keyboard: rows.map(p => [{
+      text: `${p.correction ? '🔴 ' : ''}${clip(String(p.title_fa || p.title || '?'), 40)}`,
+      callback_data: `crp:${p.message_id}`,
+    }]) });
+}
+
+async function captureCorrection(env, BASE, CHANNEL_ID, ADMIN_ID, mid, rawText) {
+  const text = String(rawText || '').replace(/\s+/g, ' ').trim();
+  if (text === 'حذف') {
+    await updateState(env, { _correcting_pub: null });
+    return applyCorrection(env, BASE, CHANNEL_ID, ADMIN_ID, mid, null, false);
+  }
+  if (text.length < 5) {
+    await sendMessage(BASE, ADMIN_ID, 'متن اصلاحیه کوتاه است (حداقل ۵ کاراکتر). دوباره بفرست یا /correct را بزن.');
+    return;
+  }
+  const clipped = text.slice(0, CORRECTION_MAX);
+  await updateState(env, { _correcting_pub: null, _correction_draft: { mid, text: clipped } });
+  await sendMessage(BASE, ADMIN_ID,
+    `🔴 <b>پیش‌نمایش اصلاحیه</b>\n\n${escapeHtml(clipped)}\n\n` +
+    (text.length > CORRECTION_MAX ? `<i>(به ${faNum(CORRECTION_MAX)} کاراکتر کوتاه شد)</i>\n\n` : '') +
+    'فقط ویرایش پست، یا همراه با یک پیام جدید (ریپلای زیر پست) تا مشترکان هم اطلاع بگیرند؟',
+    { inline_keyboard: [
+      [{ text: '✅ ثبت + اطلاع‌رسانی', callback_data: 'crok:1' }],
+      [{ text: '✅ فقط ویرایش پست', callback_data: 'crok:0' }],
+      [{ text: '↩️ انصراف', callback_data: 'crno' }],
+    ] });
+}
+
+/** correction=null یعنی برداشتن اصلاحیه. */
+async function applyCorrection(env, BASE, CHANNEL_ID, ADMIN_ID, mid, correction, notify) {
+  const log = await getJSON(env, 'published', []);
+  const item = log.find(p => p && p.message_id === mid && !p.deleted);
+  if (!item) {
+    await sendMessage(BASE, ADMIN_ID, '⚠️ پست پیدا نشد (شاید حذف شده).');
+    return false;
+  }
+  const previous = item.correction;
+  if (correction) item.correction = correction; else delete item.correction;
+  const payload = {
+    chat_id: CHANNEL_ID, message_id: mid, parse_mode: 'HTML', text: formatChannelMessage(item, env),
+  };
+  const kb = shareKeyboardFor(env, CHANNEL_ID, item);
+  if (kb) payload.reply_markup = kb;
+  const res = await telegramCall(BASE, 'editMessageText', payload);
+  if (!res || !res.ok) {
+    await sendMessage(BASE, ADMIN_ID, `⚠️ ویرایش نشد: ${(res && res.description) || 'خطای تلگرام'}`);
+    return false;
+  }
+  await saveJSON(env, 'published', log);
+  if (!correction) {
+    await sendMessage(BASE, ADMIN_ID, previous ? '✅ اصلاحیه از پست برداشته شد.' : 'ℹ️ این پست اصلاحیه‌ای نداشت.');
+    return true;
+  }
+  if (notify) {
+    await telegramCall(BASE, 'sendMessage', {
+      chat_id: CHANNEL_ID, parse_mode: 'HTML', disable_notification: false,
+      text: `🔴 <b>اصلاحیه</b>\n${escapeHtml(correction.text)}`,
+      reply_parameters: { message_id: mid, allow_sending_without_reply: true },
+    });
+  }
+  await sendMessage(BASE, ADMIN_ID, `✅ اصلاحیه روی پست ثبت شد${notify ? ' و اطلاع‌رسانی رفت' : ''}.`);
+  return true;
+}
+
+async function handleCorrectionCallback(cb, action, arg, env, BASE, CHANNEL_ID, ADMIN_ID) {
+  const clearButtons = async () => {
+    if (cb.message && cb.message.message_id) {
+      try {
+        await telegramCall(BASE, 'editMessageReplyMarkup', {
+          chat_id: ADMIN_ID, message_id: cb.message.message_id, reply_markup: { inline_keyboard: [] },
+        });
+      } catch (e) { /* نادیده */ }
+    }
+  };
+  if (action === 'crp') {
+    const mid = Number(arg);
+    const log = await getJSON(env, 'published', []);
+    const item = log.find(p => p && p.message_id === mid && !p.deleted);
+    if (!item) {
+      await answerCallback(BASE, cb.id, '❌ پست پیدا نشد', true);
+      return;
+    }
+    await answerCallback(BASE, cb.id);
+    await updateState(env, { _correcting_pub: mid, _editing_pub: null, _correction_draft: null });
+    await sendMessage(BASE, ADMIN_ID,
+      `✏️ <b>اصلاحیه برای:</b> «${escapeHtml(clip(String(item.title_fa || item.title || '?'), 80))}»\n\n` +
+      `متن اصلاحیه را بفرست (حداکثر ${faNum(CORRECTION_MAX)} کاراکتر، کوتاه و شفاف).\n` +
+      (item.correction ? 'برای برداشتن اصلاحیهٔ فعلی فقط بنویس: <code>حذف</code>' : ''));
+    return;
+  }
+  const state = await getJSON(env, 'state', {});
+  const draft = state._correction_draft;
+  if (action === 'crno') {
+    await updateState(env, { _correction_draft: null, _correcting_pub: null });
+    await answerCallback(BASE, cb.id, '↩️ لغو شد');
+    await clearButtons();
+    return;
+  }
+  if (!draft || !draft.mid || !draft.text) {
+    await answerCallback(BASE, cb.id, '⚠️ پیش‌نویسی نیست؛ دوباره /correct بزن', true);
+    await clearButtons();
+    return;
+  }
+  await answerCallback(BASE, cb.id);
+  await clearButtons();
+  await updateState(env, { _correction_draft: null });
+  await applyCorrection(env, BASE, CHANNEL_ID, ADMIN_ID, draft.mid,
+    { text: draft.text, at: new Date().toISOString() }, arg === '1');
+}
+
 async function applyPublishedEdit(env, BASE, CHANNEL_ID, ADMIN_ID, messageId, newSummary) {
   const log = await getJSON(env, 'published', []);
   const item = log.find(p => p && p.message_id === messageId);
@@ -2548,10 +2729,13 @@ async function applyPublishedEdit(env, BASE, CHANNEL_ID, ADMIN_ID, messageId, ne
   }
   item.summary_fa = String(newSummary || '').trim().slice(0, 700);
   item.edited_at = new Date().toISOString();
-  const res = await telegramCall(BASE, 'editMessageText', {
+  const editPayload = {
     chat_id: CHANNEL_ID, message_id: messageId, parse_mode: 'HTML',
     text: formatChannelMessage(item, env),
-  });
+  };
+  const editKb = shareKeyboardFor(env, CHANNEL_ID, item);
+  if (editKb) editPayload.reply_markup = editKb;
+  const res = await telegramCall(BASE, 'editMessageText', editPayload);
   await updateState(env, { _editing_pub: null });
   if (res && res.ok) {
     await saveJSON(env, 'published', log);

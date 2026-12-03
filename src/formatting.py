@@ -16,7 +16,7 @@
 """
 from urllib.parse import urlsplit
 
-from .config import SHOW_ORIGINAL_TEXT, CHANNEL_SIGNATURE
+from .config import SHOW_ORIGINAL_TEXT, CHANNEL_SIGNATURE, TRUST_BADGE_ENABLED
 from .why import why_it_matters
 
 TG_LIMIT = 4000  # سقف تلگرام ۴۰۹۶ است؛ کمی حاشیه
@@ -57,6 +57,37 @@ def safe_link(link):
 def clip(text, n: int) -> str:
     text = str(text or "").strip()
     return text if len(text) <= n else text[: n - 1].rstrip() + "…"
+
+
+TRUST_LABELS = {"confirmed": "✅ تأییدشده", "likely": "🟡 احتمالی", "rumor": "⚠️ تأییدنشده (شایعه‌نما)"}
+CORRECTION_CLIP = 300
+
+
+def trust_badge(item: dict) -> str:
+    """متن نشان اعتبار (بدون HTML) یا رشتهٔ خالی. نسخهٔ معادل در worker/index.js: trustBadge."""
+    if not TRUST_BADGE_ENABLED or not item.get("source"):
+        return ""
+    conf = item.get("confidence")
+    label = TRUST_LABELS.get(conf)
+    if not label:
+        return ""
+    if item.get("category") == "fast_track":
+        basis = "اعلام رسمی"
+    elif conf == "confirmed":
+        basis = "چند منبع مستقل" if int(item.get("corroborated_by") or 0) >= 2 else "منبع معتبر"
+    elif conf == "likely":
+        basis = "منبع واحد، هنوز تأیید مستقل نشده"
+    else:
+        basis = "تأیید رسمی نشده"
+    return f"{label} · {basis}"
+
+
+def correction_block(item: dict) -> str:
+    """خط اصلاحیهٔ علنی بالای پست (HTML) یا رشتهٔ خالی."""
+    c = item.get("correction")
+    if not isinstance(c, dict) or not str(c.get("text") or "").strip():
+        return ""
+    return f"🔴 <b>اصلاحیه:</b> {escape_html(clip(' '.join(str(c['text']).split()), CORRECTION_CLIP))}\n\n"
 
 
 def is_untranslated(item: dict) -> bool:
@@ -124,7 +155,11 @@ def _render(item: dict, summary_len: int, show_original: bool, tag_count: int = 
         if rows:
             background = "\n\n🧵 <b>پیش‌زمینه</b>\n" + "\n".join(rows)
 
-    text = f"{emoji} <b>{title}</b>\n{divider}\n\n{summary}{why}{background}{original}\n\n{divider}\n"
+    fix = correction_block(item)
+    text = f"{emoji} <b>{title}</b>\n{divider}\n\n{fix}{summary}{why}{background}{original}\n\n{divider}\n"
+    badge = trust_badge(item)
+    if badge:
+        text += f"🔎 اعتبار: {escape_html(badge)}\n"
     link = safe_link(item.get("link"))
     if link:
         text += f'📰 منبع: <a href="{link}">{source}</a>'

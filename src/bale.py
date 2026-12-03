@@ -18,7 +18,7 @@ import os
 
 import requests
 
-from .formatting import clip, is_untranslated
+from .formatting import clip, is_untranslated, trust_badge
 from .config import DRY_RUN
 
 BALE_BASE = "https://tapi.bale.ai/bot"
@@ -56,6 +56,9 @@ def format_bale_message(item: dict) -> str:
         lines += [summary, ""]
     if item.get("lang") not in ("fa", None) and not is_untranslated(item) and item.get("title"):
         lines += [f"🌐 {clip(item['title'], 150)}", ""]
+    badge = trust_badge(item)
+    if badge:
+        lines.append(f"🔎 اعتبار: {badge}")
     lines.append(f"📰 منبع: {item.get('source', '')}")
     if item.get("link"):
         lines.append(f"🔗 {item['link']}")

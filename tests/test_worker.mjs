@@ -1085,4 +1085,82 @@ console.log('Topic vote (tv:):');
   check('غیرادمین نمی‌تواند کاندید کند', last('answerCallbackQuery').body.text.includes('دسترسی'));
 }
 
+// ───────── 🔎 نشان اعتبار و ✏️ اصلاحیهٔ علنی ─────────
+console.log('Trust badge & correction (/correct):');
+{
+  const probe = async (extra) => {
+    // formatChannelMessage خروجی ماژول نیست؛ از مسیر انتشار واقعی متن را می‌گیریم
+    set('pending', [item('bx', extra)]); set('approved', []); set('published', []);
+    set('state', { paused: false, auto_publish_enabled: true, daily_post_count: 0, daily_post_date: new Date().toISOString().slice(0, 10) });
+    await send(cb('approve:bx'));
+    return calls.find(c => c.method === 'sendMessage' && String(c.body.chat_id) === '@chan')?.body.text || '';
+  };
+  let t = await probe({ confidence: 'confirmed', corroborated_by: 2 });
+  check('نشان: تأییدشده + چند منبع مستقل', t.includes('🔎 اعتبار: ✅ تأییدشده · چند منبع مستقل'));
+  t = await probe({ confidence: 'confirmed', corroborated_by: 0 });
+  check('نشان: تأییدشده با منبع معتبر', t.includes('✅ تأییدشده · منبع معتبر'));
+  t = await probe({ confidence: 'likely' });
+  check('نشان: احتمالی', t.includes('🟡 احتمالی'));
+  t = await probe({ confidence: 'rumor' });
+  check('نشان: شایعه‌نما (کنار هشدار قبلی)', t.includes('⚠️ تأییدنشده (شایعه‌نما)') && t.includes('این خبر تایید رسمی نشده است'));
+  t = await probe({ confidence: 'confirmed', category: 'fast_track' });
+  check('نشان: فست‌ترک = اعلام رسمی', t.includes('اعلام رسمی'));
+  t = await probe({ confidence: undefined });
+  check('بدون confidence: بدون نشان', !t.includes('🔎 اعتبار'));
+  env.TRUST_BADGE_ENABLED = 'false';
+  t = await probe({ confidence: 'confirmed' });
+  check('TRUST_BADGE_ENABLED=false: نشان نمی‌آید', !t.includes('🔎 اعتبار'));
+  delete env.TRUST_BADGE_ENABLED;
+  check('نشان داخل پست و بیش از حد طول نمی‌کشد', (await probe({ summary_fa: 'ا'.repeat(2000), confidence: 'likely' })).length <= 4000);
+
+  // ── جریان /correct ──
+  const nowIso = new Date().toISOString();
+  const pub = (mid, extra = {}) => item('c' + mid, { published: true, published_at: nowIso, message_id: mid, ...extra });
+  set('published', [pub(501), pub(502, { title_fa: 'عنوان دوم' }),
+    pub(503, { published_at: new Date(Date.now() - 9 * 86400000).toISOString(), title_fa: 'خیلی قدیمی' }),
+    pub(504, { deleted: true, title_fa: 'حذف‌شده' })]);
+  set('state', { paused: false, auto_publish_enabled: true, daily_post_count: 0, daily_post_date: nowIso.slice(0, 10) });
+  await send(msg('/correct'));
+  const lk = last('sendMessage').body.reply_markup.inline_keyboard.flat();
+  check('/correct: فقط پست‌های ۷ روز اخیر و حذف‌نشده', lk.map(b => b.callback_data).sort().join() === 'crp:501,crp:502');
+  await send(cb('crp:501'));
+  check('انتخاب پست: درخواست متن', get('state')._correcting_pub === 501 && last('sendMessage').body.text.includes('متن اصلاحیه'));
+  await send(msg('کوتا'));
+  check('متن خیلی کوتاه رد می‌شود', last('sendMessage').body.text.includes('کوتاه است') && get('state')._correcting_pub === 501);
+  await send(msg('در خبر قبلی نام شرکت اشتباه بود؛ درست آن «Acme» است.'));
+  const prev = last('sendMessage').body;
+  check('پیش‌نمایش با ۳ دکمه', prev.text.includes('پیش‌نمایش') && prev.reply_markup.inline_keyboard.flat().map(b => b.callback_data).join() === 'crok:1,crok:0,crno');
+  check('هنوز چیزی در کانال تغییر نکرده', !calls.some(c => c.method === 'editMessageText'));
+  await send(cb('crok:1'));
+  const ed = last('editMessageText').body;
+  check('اصلاحیه: پست کانال ویرایش شد (بالای خلاصه)', ed.message_id === 501 && ed.text.includes('🔴 <b>اصلاحیه:</b> در خبر قبلی') && ed.text.indexOf('اصلاحیه') < ed.text.indexOf('خلاصه'));
+  check('اصلاحیه: دکمهٔ اشتراک‌گذاری حفظ می‌شود', JSON.stringify(ed.reply_markup || {}).includes('t.me/share/url'));
+  const rep = calls.find(c => c.method === 'sendMessage' && String(c.body.chat_id) === '@chan');
+  check('اطلاع‌رسانی: ریپلای به همان پست در کانال', !!rep && rep.body.reply_parameters?.message_id === 501 && rep.body.text.includes('Acme'));
+  check('لاگ published شامل correction و draft پاک', get('published').find(p => p.message_id === 501).correction.text.includes('Acme') && !get('state')._correction_draft);
+  await send(cb('crok:1'));
+  check('کلیک دوباره: پیش‌نویسی نیست', last('answerCallbackQuery').body.show_alert === true);
+
+  await send(cb('crp:502'));
+  await send(msg('اصلاحیهٔ دوم فقط برای ویرایش'));
+  await send(cb('crok:0'));
+  check('crok:0: ویرایش بدون پیام جدید در کانال', last('editMessageText').body.message_id === 502 && !calls.some(c => c.method === 'sendMessage' && String(c.body.chat_id) === '@chan'));
+  await send(cb('crp:502'));
+  await send(msg('اصلاحیهٔ انصرافی برای تست'));
+  await send(cb('crno'));
+  check('انصراف: چیزی تغییر نمی‌کند', !calls.some(c => c.method === 'editMessageText') && !get('state')._correction_draft);
+  await send(cb('crp:501'));
+  await send(msg('حذف'));
+  check('«حذف»: اصلاحیه برداشته می‌شود', !get('published').find(p => p.message_id === 501).correction && !last('editMessageText').body.text.includes('🔴 <b>اصلاحیه'));
+  await send(cb('crp:999'));
+  check('پست ناموجود: خطا', last('answerCallbackQuery').body.text.includes('پیدا نشد'));
+  await send({ callback_query: { id: 'x', data: 'crp:501', from: { id: 777 } } });
+  check('غیرادمین نمی‌تواند اصلاحیه بدهد', last('answerCallbackQuery').body.text.includes('دسترسی') && !get('state')._correcting_pub);
+  // /editlast دکمهٔ اشتراک‌گذاری را نباید بردارد
+  set('published', [pub(601)]);
+  await send(msg('/editlast'));
+  await send(msg('خلاصهٔ تازه برای بررسی دکمه'));
+  check('/editlast: دکمهٔ اشتراک‌گذاری حفظ می‌شود', JSON.stringify(last('editMessageText').body.reply_markup || {}).includes('t.me/share/url'));
+}
+
 console.log(`\n${passed} تست Worker با موفقیت گذشت ✅`);
