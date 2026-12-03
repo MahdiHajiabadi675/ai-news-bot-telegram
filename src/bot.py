@@ -1,5 +1,6 @@
 from . import clock
 import re
+import json
 import requests
 from datetime import datetime, timedelta
 from .config import (
@@ -50,6 +51,23 @@ def send_photo(chat_id, photo, caption, parse_mode="HTML", reply_markup=None):
     except Exception as e:
         print(f"[ERROR] send_photo: {e}")
         return None
+
+def send_photo_bytes(chat_id, png_bytes, caption="", reply_to=None, parse_mode="HTML"):
+    """ارسال تصویر ساخته‌شده در حافظه (multipart). reply_to = message_id پست مرجع در همان چت."""
+    if DRY_RUN:
+        print(f"[DRY] sendPhoto(bytes {len(png_bytes)}) → {chat_id}")
+        return {"ok": True, "dry_run": True, "result": {"message_id": 0}}
+    data = {"chat_id": chat_id, "caption": caption, "parse_mode": parse_mode}
+    if reply_to:
+        data["reply_parameters"] = json.dumps({"message_id": int(reply_to), "allow_sending_without_reply": True})
+    try:
+        resp = requests.post(f"{BASE}/sendPhoto", data=data,
+                             files={"photo": ("card.png", png_bytes, "image/png")}, timeout=40)
+        return resp.json()
+    except Exception as e:  # noqa: BLE001
+        print(f"[ERROR] send_photo_bytes: {type(e).__name__}")
+        return None
+
 
 def send_poll(chat_id, question, options, correct_option_id, explanation=None):
     """نظرسنجی نوع quiz (کوییز آموزشی) — پاسخ درست و توضیح دارد."""

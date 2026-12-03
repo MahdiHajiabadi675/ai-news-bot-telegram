@@ -242,6 +242,13 @@ AUTO_REJECT_THRESHOLD = 30
 # نمایش متن اصلی (انگلیسی) زیر ترجمه فارسی در کانال
 SHOW_ORIGINAL_TEXT = os.getenv("SHOW_ORIGINAL_TEXT", "true").lower() == "true"
 
+# 🖼 کارت تصویری قابل‌اشتراک برای خبرهای مهم (src/cards.py)
+CARDS_ENABLED = os.getenv("CARDS_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
+CARDS_MAX_PER_DAY = max(0, _int_env("CARDS_MAX_PER_DAY", 3))      # سقف کارت در روز (برای هر روز ایران)
+CARDS_MAX_PER_RUN = max(1, _int_env("CARDS_MAX_PER_RUN", 2))
+CARDS_MIN_HOT = _int_env("CARDS_MIN_HOT", 75)                       # حداقل جذابیت برای «مهم‌بودن» (۰ تا ۱۰۰)
+CARD_BRAND = (os.getenv("CARD_BRAND", "اخبار هوش مصنوعی") or "").strip()
+
 # 🔎 نشان اعتبار (تأییدشده/احتمالی/شایعه) زیر هر خبر
 TRUST_BADGE_ENABLED = os.getenv("TRUST_BADGE_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
 

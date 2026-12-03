@@ -2584,4 +2584,84 @@ check("correction: بالای خلاصه و escape‌شده", "🔴 <b>اصلا�
 check("correction: خالی یا نامعتبر نادیده گرفته می‌شود", "اصلاحیه" not in _fmt.format_message({**_base_item, "correction": {"text": "  "}}) and "اصلاحیه" not in _fmt.format_message({**_base_item, "correction": "x"}))
 check("bale: نشان اعتبار در آینهٔ بله", "🔎 اعتبار: 🟡 احتمالی" in _bale_mod.format_bale_message({**_base_item, "confidence": "likely"}))
 
+# ── 🖼 کارت تصویری قابل‌اشتراک ──
+print("Share cards:")
+import io as _io  # noqa: E402
+from PIL import Image as _Image  # noqa: E402
+from src import cards as _cards  # noqa: E402
+
+_ci = {"title_fa": "OpenAI مدل جدید را معرفی کرد", "summary_fa": "خلاصهٔ کوتاه خبر برای آزمایش.", "source": "Wired",
+       "confidence": "confirmed", "category": "model_release", "hot": 90, "message_id": 42}
+_png = _cards.render_card(_ci, "اخبار هوش مصنوعی", "@chan", "انتشار مدل")
+_im = _Image.open(_io.BytesIO(_png))
+check("card: PNG معتبر با ابعاد ۱۰۸۰×۱۳۵۰", _png[:8] == b"\x89PNG\r\n\x1a\n" and _im.size == (1080, 1350))
+check("card: حجم معقول (کمتر از ۱ مگابایت)", len(_png) < 1_000_000)
+check("card: shape حروف را متصل می‌کند", _cards.shape("سلام") != "سلام")
+check("card: ترتیب راست‌به‌چپ: کلمهٔ لاتینِ اول، سمت راست", _cards.shape("OpenAI مدل").endswith("OpenAI"))
+check("card: clean ایموجی و HTML را حذف می‌کند", _cards.clean("🔥 خبر <b>مهم</b> ✅") == "خبر مهم")
+_long = {"title_fa": "عنوان بسیار طولانی " * 40, "summary_fa": "متن خلاصه " * 200, "source": "S" * 80}
+_im2 = _Image.open(_io.BytesIO(_cards.render_card(_long, "برند", "@c")))
+check("card: متن بسیار بلند کرش نمی‌کند و اندازه ثابت می‌ماند", _im2.size == (1080, 1350))
+_f, _lines, _sz = _cards.fit_title("عنوان بسیار طولانی " * 40)
+check("card: عنوان بلند حداکثر ۵ خط و با … بریده می‌شود", len(_lines) <= 5 and _lines[-1].endswith("…") and _sz == 52)
+_f, _lines, _sz = _cards.fit_title("عنوان کوتاه")
+check("card: عنوان کوتاه بزرگ‌ترین اندازه را می‌گیرد", _sz == 74 and len(_lines) == 1)
+check("card: بدون confidence/summary/source/handle هم ساخته می‌شود", len(_cards.render_card({"title_fa": "فقط عنوان"})) > 1000)
+check("card: confidenceهای مختلف نشان رنگی دارند", len({_cards.render_card({**_ci, "confidence": c}) for c in ("confirmed", "likely", "rumor")}) == 3)
+
+check("important: hot بالا", _cards.is_important({"title_fa": "x", "hot": 80}, 75))
+check("important: hot پایین رد", not _cards.is_important({"title_fa": "x", "hot": 60}, 75))
+check("important: فست‌ترک/ویژه/اهمیت بالا", all(_cards.is_important({"title_fa": "x", **k}, 75) for k in ({"category": "fast_track"}, {"admin_action": "featured"}, {"importance": "high"})))
+check("important: ترجمه‌نشده یا بی‌عنوان رد", not _cards.is_important({"title_fa": "x", "hot": 99, "translated": False}, 75) and not _cards.is_important({"title_fa": " ", "hot": 99}, 75))
+
+_posted = []
+bot.send_photo_bytes = lambda chat, png, caption="", reply_to=None, **kw: (_posted.append((chat, len(png), reply_to)), {"ok": True, "result": {"message_id": 900 + len(_posted)}})[1]
+import src.config as _cfg  # noqa: E402
+_cfg.CHANNEL_ID, _cfg.DRY_RUN, _cfg.CARDS_ENABLED = "@chan", False, True
+_cfg.CARDS_MAX_PER_DAY, _cfg.CARDS_MAX_PER_RUN, _cfg.CARDS_MIN_HOT = 3, 2, 75
+_ents = lambda n: [{**_ci, "message_id": 100 + i, "title_fa": f"خبر مهم {i}"} for i in range(n)]
+_st = {}
+check("post_cards: سقف هر اجرا (۲)", _cards.post_cards(_ents(5), _st, "2026-12-04") == 2 and len(_posted) == 2)
+check("post_cards: ریپلای به پست درست", _posted[0][2] == 100 and _posted[1][2] == 101)
+check("post_cards: شمارنده در state", _st["card_count"] == 2 and _st["card_date"] == "2026-12-04" and _st["card_total"] == 2)
+check("post_cards: سقف روزانه (۳) — فقط یکی دیگر", _cards.post_cards(_ents(5), _st, "2026-12-04") == 1 and _st["card_count"] == 3)
+check("post_cards: بعد از سقف چیزی نمی‌فرستد", _cards.post_cards(_ents(5), _st, "2026-12-04") == 0)
+check("post_cards: روز جدید شمارنده ریست", _cards.post_cards(_ents(1), _st, "2026-12-05") == 1 and _st["card_count"] == 1)
+_n = len(_posted)
+check("post_cards: بدون message_id یا غیرمهم نمی‌فرستد", _cards.post_cards([{**_ci, "message_id": None}, {**_ci, "message_id": 5, "hot": 10, "importance": "low", "category": "other"}], {}, "d") == 0 and len(_posted) == _n)
+check("post_cards: pause یا خاموش", _cards.post_cards(_ents(2), {"paused": True}, "d") == 0)
+_cfg.CARDS_ENABLED = False
+check("post_cards: CARDS_ENABLED=false", _cards.post_cards(_ents(2), {}, "d") == 0)
+_cfg.CARDS_ENABLED = True
+_cfg.CARDS_MAX_PER_DAY = 0
+check("post_cards: CARDS_MAX_PER_DAY=0 خاموش", _cards.post_cards(_ents(2), {}, "d") == 0)
+_cfg.CARDS_MAX_PER_DAY = 3
+bot.send_photo_bytes = lambda *a, **k: None
+_fs = {}
+check("post_cards: خطای شبکه کرش نمی‌کند و card_fail ثبت می‌شود", _cards.post_cards(_ents(2), _fs, "d") == 0 and _fs["card_fail"] == 2 and not _fs.get("card_count"))
+bot.send_photo_bytes = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
+check("post_cards: استثنا هم بلعیده می‌شود", _cards.post_cards(_ents(1), {}, "d") == 0)
+
+# یکپارچگی با انتشار: کارت پس از ثبت پست می‌آید و خرابی کارت انتشار را خراب نمی‌کند
+_posted2 = []
+bot.send_photo_bytes = lambda chat, png, caption="", reply_to=None, **kw: (_posted2.append(reply_to), {"ok": True, "result": {"message_id": 7}})[1]
+publisher.send_message = lambda chat_id, text, **kw: {"ok": True, "result": {"message_id": 555}}
+publisher.edit_message_reply_markup = lambda *a, **k: {"ok": True}
+# تست‌های قبلی save_* را با stub جایگزین کرده‌اند؛ اینجا ذخیره را صریحاً در _store ثبت می‌کنیم
+storage.save_published = lambda items: _store.__setitem__("published", items)
+storage.save_approved = lambda items: _store.__setitem__("approved", items)
+_store["published"] = []
+_store["approved"] = [{"id": "card-int", "title_fa": "خبر مهم یکپارچه", "summary_fa": "s", "source": "x", "link": "http://x", "hashtags": [], "hot": 95, "confidence": "likely"}]
+_cs = {"daily_post_count": 0, "daily_post_date": datetime.datetime.utcnow().date().isoformat()}
+publisher.publish_approved(_cs)
+check("یکپارچه: خبر مهم کارت می‌گیرد (ریپلای به پست ۵۵۵)", _posted2 == [555] and _cs.get("card_count") == 1)
+check("یکپارچه: پست در لاگ published ثبت شده", any(p.get("id") == "card-int" and p.get("message_id") == 555 for p in _store["published"]))
+_orig_pc = _cards.post_cards
+_cards.post_cards = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("card broke"))
+_store["approved"] = [{"id": "card-int2", "title_fa": "خبر مهم دوم", "summary_fa": "s", "source": "x", "link": "http://x", "hashtags": [], "hot": 95}]
+_cs2 = {"daily_post_count": 0, "daily_post_date": datetime.datetime.utcnow().date().isoformat(), "last_publish_at": None}
+publisher.publish_approved(_cs2)
+check("یکپارچه: خرابی کارت انتشار و ذخیره را نمی‌شکند", any(p.get("id") == "card-int2" for p in _store["published"]) and _store["approved"] == [])
+_cards.post_cards = _orig_pc
+
 print(f"\n{_passed} تست با موفقیت گذشت ✅")

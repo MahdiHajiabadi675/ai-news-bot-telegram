@@ -2,3 +2,7 @@
 requests>=2.31.0,<3
 feedparser>=6.0.0,<7
 beautifulsoup4>=4.12.0,<5
+# کارت تصویری (src/cards.py): رندر فارسی راست‌به‌چپ
+Pillow>=10.0.0,<13
+arabic-reshaper>=3.0.0,<4
+python-bidi>=0.4.2,<1

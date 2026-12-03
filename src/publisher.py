@@ -124,6 +124,7 @@ def publish_approved(state, approved_items=None):
 
     bale.reset()
     to_mirror = []
+    card_candidates = []
     remaining = []
     dropped = []
     for item in approved:
@@ -206,6 +207,8 @@ def publish_approved(state, approved_items=None):
                     print(f"[WARN] storyline record failed: {type(e).__name__}")
             published_log.append(entry)
             to_mirror.append(dict(item))
+            if msg_id:
+                card_candidates.append(entry)
             if key:
                 published_keys.add(key)
             if item.get("pin") and msg_id:
@@ -235,6 +238,16 @@ def publish_approved(state, approved_items=None):
             f"⚠️ {len(dropped)} خبر به‌خاطر خطای قالب/لینک تلگرام (400) از صف حذف شد.\n"
             "اگر تکرار شد، لاگ Actions را ببین.",
         )
+
+    # 🖼 کارت تصویری برای خبرهای مهم (بعد از ذخیره؛ خطا هیچ‌وقت انتشار را خراب نمی‌کند)
+    if card_candidates:
+        try:
+            from . import cards
+            cards.post_cards(card_candidates, state, today)
+        except ImportError as e:
+            print(f"[CARD] skipped (missing dependency): {e}")
+        except Exception as e:  # noqa: BLE001
+            print(f"[CARD] skipped: {type(e).__name__}")
 
     # آینهٔ بله فقط بعد از ذخیرهٔ کامل وضعیت تلگرام؛ شکست = حذف، بدون صف
     for it in to_mirror:
