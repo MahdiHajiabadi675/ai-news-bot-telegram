@@ -1275,4 +1275,33 @@ console.log('AI answer in /ask:');
   store.delete('ai_usage');
 }
 
+// ───────── /cards: کنترل کارت تصویری ─────────
+console.log('Cards control (/cards):');
+{
+  const today = new Date().toISOString().slice(0, 10);
+  set('state', { paused: false, auto_publish_enabled: true });
+  await send(msg('/cards'));
+  let t = last('sendMessage').body.text;
+  check('/cards: پیش‌فرض فقط خبرهای مهم', t.includes('فقط خبرهای مهم') && t.includes('<code>/cards all</code>'));
+  await send(msg('/cards off'));
+  check('/cards off: ذخیره در state', get('state').cards_mode === 'off' && last('sendMessage').body.text.includes('خاموش'));
+  await send(msg('/cards all'));
+  check('/cards all: ذخیره در state', get('state').cards_mode === 'all' && last('sendMessage').body.text.includes('همهٔ پست‌ها'));
+  await send(msg('/cards on'));
+  check('/cards on: برمی‌گردد به مهم', get('state').cards_mode === 'important');
+  await send(msg('/cards zzz'));
+  check('آرگومان نامعتبر: فقط وضعیت و بدون تغییر', get('state').cards_mode === 'important' && last('sendMessage').body.text.includes('کارت تصویری خبرها'));
+  set('state', { cards_mode: 'all', card_date: today, card_count: 5, card_total: 12, card_fail: 2 });
+  await send(msg('/cards'));
+  t = last('sendMessage').body.text;
+  check('وضعیت: شمارنده‌های امروز/کل/خطا', t.includes('۵ کارت') && t.includes('۱۲') && t.includes('خطا: ۲') && t.includes('همهٔ پست‌ها'));
+  set('state', { cards_mode: 'all', card_date: '2000-01-01', card_count: 9 });
+  await send(msg('/cards'));
+  check('شمارندهٔ روز قدیمی صفر نشان داده می‌شود', last('sendMessage').body.text.includes('۰ کارت'));
+  await send(cb('cmd:cards'));
+  check('دکمهٔ /start برای کارت‌ها کار می‌کند', last('sendMessage').body.text.includes('کارت تصویری خبرها'));
+  await send({ message: { text: '/cards off', chat: { id: 777, type: 'private' }, from: { id: 777, first_name: 'x' } } });
+  check('غیرادمین نمی‌تواند /cards را عوض کند', get('state').cards_mode === 'all');
+}
+
 console.log(`\n${passed} تست Worker با موفقیت گذشت ✅`);

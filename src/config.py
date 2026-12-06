@@ -247,6 +247,9 @@ CARDS_ENABLED = os.getenv("CARDS_ENABLED", "true").strip().lower() not in ("0", 
 CARDS_MAX_PER_DAY = max(0, _int_env("CARDS_MAX_PER_DAY", 3))      # سقف کارت در روز (برای هر روز ایران)
 CARDS_MAX_PER_RUN = max(1, _int_env("CARDS_MAX_PER_RUN", 2))
 CARDS_MIN_HOT = _int_env("CARDS_MIN_HOT", 75)                       # حداقل جذابیت برای «مهم‌بودن» (۰ تا ۱۰۰)
+# حالت «همه پست‌ها» (با /cards all در Worker): سقف‌های جدا، چون هر کارت یک پیام اضافه در کانال است
+CARDS_ALL_MAX_PER_DAY = max(1, _int_env("CARDS_ALL_MAX_PER_DAY", 40))
+CARDS_ALL_MAX_PER_RUN = max(1, _int_env("CARDS_ALL_MAX_PER_RUN", 6))
 CARD_BRAND = (os.getenv("CARD_BRAND", "اخبار هوش مصنوعی") or "").strip()
 
 # 🔎 نشان اعتبار (تأییدشده/احتمالی/شایعه) زیر هر خبر

@@ -273,7 +273,7 @@ async function handleCallback(cb, env, BASE, CHANNEL_ID, ADMIN_ID) {
   const itemHash = parts[1] || '';
 
   // دکمه‌های منوی /start → همان دستورها را اجرا می‌کنند
-  const menuCommands = ['status', 'pending', 'sources', 'feeds', 'runs', 'stats', 'clear', 'auto', 'top', 'weekly', 'backup', 'tips', 'dashboard', 'ask', 'quizboard', 'promo', 'learn', 'correct'];
+  const menuCommands = ['status', 'pending', 'sources', 'feeds', 'runs', 'stats', 'clear', 'auto', 'top', 'weekly', 'backup', 'tips', 'dashboard', 'ask', 'quizboard', 'promo', 'learn', 'correct', 'cards'];
   if (action === 'cmd' && menuCommands.includes(itemHash)) {
     await answerCallback(BASE, cbId);
     await handleMessage({ text: '/' + itemHash, chat: { id: ADMIN_ID } }, env, BASE, CHANNEL_ID, ADMIN_ID);
@@ -1328,7 +1328,7 @@ async function handleMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
       '━━━━━━━━━━━━━━\n' +
       '⌨️ <b>دستورهای پرکاربرد</b>\n' +
       '<code>/status</code> · <code>/pending</code> · <code>/stats</code> — وضعیت، صف تایید، آمار\n' +
-      '<code>/auto</code> · <code>/edu</code> · <code>/promo</code> — خودکار، آموزشی، تبلیغ سایت\n' +
+      '<code>/auto</code> · <code>/edu</code> · <code>/promo</code> · <code>/cards</code> — خودکار، آموزشی، تبلیغ، کارت\n' +
       '<code>/pause</code> · <code>/resume</code> · <code>/clear</code> — توقف، ادامه، پاک‌کردن صف\n' +
       '<code>/undo</code> · <code>/editlast</code> · <code>/correct</code> · <code>/welcome</code> — حذف، ویرایش، اصلاحیه، خوش‌آمد\n' +
       '<code>/sources</code> · <code>/feeds</code> · <code>/runs</code> — منابع، فیدها، اجراها\n' +
@@ -1357,7 +1357,8 @@ async function handleMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
             { text: '📣 تبلیغ سایت', callback_data: 'cmd:promo' }
           ],
           [
-            { text: '📚 مسیر یادگیری', callback_data: 'cmd:learn' }
+            { text: '📚 مسیر یادگیری', callback_data: 'cmd:learn' },
+            { text: '🖼 کارت‌ها', callback_data: 'cmd:cards' }
           ],
           [
             { text: '👁 پربازدید', callback_data: 'cmd:top' },
@@ -1556,6 +1557,23 @@ async function handleMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
         (state.promo_force ? '⏳ ارسال فوری در اجرای بعدی در صف است.\n' : '') +
         '\nتغییر: <code>/promo on</code> · <code>/promo off</code> · <code>/promo now</code>\n' +
         '<i>برای فعال‌بودن، متغیر SITE_URL باید در GitHub (Secrets یا Variables) تنظیم باشد.</i>');
+    }
+  } else if (/^\/cards\b/i.test(text)) {
+    // 🖼 کارت تصویری خبرها: /cards (وضعیت) | off | on (فقط خبرهای مهم) | all (همهٔ پست‌ها؛ سقف جدا)
+    const arg = (text.split(/\s+/)[1] || '').toLowerCase();
+    const modes = { off: 'off', on: 'important', important: 'important', all: 'all' };
+    if (modes[arg]) {
+      await updateState(env, { cards_mode: modes[arg] });
+      await sendMessage(BASE, ADMIN_ID, cardsModeText(modes[arg]) + '\n<i>از اجرای بعدی ربات اعمال می‌شود.</i>');
+    } else {
+      const mode = ['off', 'important', 'all'].includes(state.cards_mode) ? state.cards_mode : 'important';
+      const today = new Date().toISOString().slice(0, 10);
+      const todayCount = state.card_date === today ? Number(state.card_count) || 0 : 0;
+      await sendMessage(BASE, ADMIN_ID,
+        `🖼 <b>کارت تصویری خبرها</b>\n${cardsModeText(mode)}\n` +
+        `📊 امروز (UTC): ${faNum(todayCount)} کارت | تاکنون: ${faNum(Number(state.card_total) || 0)} | خطا: ${faNum(Number(state.card_fail) || 0)}\n\n` +
+        'تغییر:\n<code>/cards off</code> — خاموش\n<code>/cards on</code> — فقط خبرهای مهم (پیش‌فرض)\n<code>/cards all</code> — همهٔ پست‌ها (هر کارت یک پیام اضافه در کانال است)\n\n' +
+        '<i>سقف روزانه (پیش‌فرض): مهم ۳، همه ۴۰؛ در GitHub با CARDS_MAX_PER_DAY و CARDS_ALL_MAX_PER_DAY تنظیم می‌شود.</i>');
     }
   } else if (/^\/edu/i.test(text)) {
     // پست آموزشی (Gemini + OpenRouter رایگان، بازهٔ طولانی): /edu on | /edu off | /edu (وضعیت)
@@ -1997,6 +2015,10 @@ function runsReport(log, env, n = 12) {
  * 📟 داشبورد ادمین: خلاصهٔ ۲۴ ساعت اخیر در یک پیام.
  * فقط از دادهٔ موجود در KV می‌خواند (هیچ نوشتنی ندارد).
  */
+function cardsModeText(mode) {
+  return { off: '🖼 کارت‌ها: خاموش ❌', important: '🖼 کارت‌ها: فقط خبرهای مهم ✅', all: '🖼 کارت‌ها: همهٔ پست‌ها ✅ (سقف جدا)' }[mode] || '';
+}
+
 function dashboardReport(d, env, now = Date.now()) {
   const dayAgo = now - 24 * 3600000;
   const runs = (Array.isArray(d.runs) ? d.runs : []).filter(r => Date.parse(r.t) >= dayAgo);

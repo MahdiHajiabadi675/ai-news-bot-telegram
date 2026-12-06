@@ -2614,6 +2614,8 @@ check("important: hot پایین رد", not _cards.is_important({"title_fa": "x"
 check("important: فست‌ترک/ویژه/اهمیت بالا", all(_cards.is_important({"title_fa": "x", **k}, 75) for k in ({"category": "fast_track"}, {"admin_action": "featured"}, {"importance": "high"})))
 check("important: ترجمه‌نشده یا بی‌عنوان رد", not _cards.is_important({"title_fa": "x", "hot": 99, "translated": False}, 75) and not _cards.is_important({"title_fa": " ", "hot": 99}, 75))
 
+_sleeps = []
+_cards._sleep = lambda sec: _sleeps.append(sec)
 _posted = []
 bot.send_photo_bytes = lambda chat, png, caption="", reply_to=None, **kw: (_posted.append((chat, len(png), reply_to)), {"ok": True, "result": {"message_id": 900 + len(_posted)}})[1]
 import src.config as _cfg  # noqa: E402
@@ -2636,6 +2638,21 @@ _cfg.CARDS_ENABLED = True
 _cfg.CARDS_MAX_PER_DAY = 0
 check("post_cards: CARDS_MAX_PER_DAY=0 خاموش", _cards.post_cards(_ents(2), {}, "d") == 0)
 _cfg.CARDS_MAX_PER_DAY = 3
+# حالت‌های /cards: off | important | all
+check("mode: پیش‌فرض important و مقدار نامعتبر هم important", _cards.card_mode({}) == "important" and _cards.card_mode({"cards_mode": "zzz"}) == "important" and _cards.card_mode({"cards_mode": "ALL"}) == "all")
+_n = len(_posted)
+check("mode=off: هیچ کارتی نمی‌رود", _cards.post_cards(_ents(3), {"cards_mode": "off"}, "m1") == 0 and len(_posted) == _n)
+_plain = [{**_ci, "message_id": 300 + i, "title_fa": f"خبر عادی {i}", "hot": 5, "importance": "low", "category": "other"} for i in range(10)]
+_cfg.CARDS_ALL_MAX_PER_DAY, _cfg.CARDS_ALL_MAX_PER_RUN = 7, 4
+_sleeps.clear()
+_sa = {"cards_mode": "all"}
+check("mode=all: خبر عادی هم کارت می‌گیرد، سقف هر اجرا (۴)", _cards.post_cards(_plain, _sa, "m2") == 4 and _sa["card_count"] == 4)
+check("mode=all: بین کارت‌ها فاصله (۳ مکث برای ۴ کارت)", _sleeps == [_cards.SEND_GAP_SECONDS] * 3)
+check("mode=all: سقف روزانهٔ جدا (۷) — فقط ۳ تای دیگر", _cards.post_cards(_plain, _sa, "m2") == 3 and _sa["card_count"] == 7 and _cards.post_cards(_plain, _sa, "m2") == 0)
+check("mode=all: ترجمه‌نشده/بی‌عنوان/بی‌message_id رد", _cards.post_cards([{**_ci, "translated": False, "message_id": 1}, {**_ci, "title_fa": "", "message_id": 2}, {**_ci, "message_id": None}], {"cards_mode": "all"}, "m3") == 0)
+check("mode=important: خبر عادی کارت نمی‌گیرد", _cards.post_cards(_plain, {"cards_mode": "important"}, "m4") == 0)
+_cfg.CARDS_ALL_MAX_PER_DAY, _cfg.CARDS_ALL_MAX_PER_RUN = 40, 6
+
 bot.send_photo_bytes = lambda *a, **k: None
 _fs = {}
 check("post_cards: خطای شبکه کرش نمی‌کند و card_fail ثبت می‌شود", _cards.post_cards(_ents(2), _fs, "d") == 0 and _fs["card_fail"] == 2 and not _fs.get("card_count"))

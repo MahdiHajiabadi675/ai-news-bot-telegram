@@ -10,6 +10,7 @@
 import io
 import os
 import re
+import time
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
@@ -209,21 +210,46 @@ def _handle() -> str:
     return raw if raw.startswith("@") else ""
 
 
+_sleep = time.sleep
+SEND_GAP_SECONDS = 1.5   # فاصلهٔ بین کارت‌ها: محدودیت ارسال تلگرام در کانال (حدود ۲۰ پیام در دقیقه)
+
+
+def card_mode(state: dict) -> str:
+    """off | important | all — از state (دستور /cards در Worker). پیش‌فرض: important."""
+    m = str((state or {}).get("cards_mode") or "important").lower()
+    return m if m in ("off", "important", "all") else "important"
+
+
 def post_cards(entries: list, state: dict, today: str) -> int:
-    """برای خبرهای مهمِ همین اجرا (دارای message_id) کارت می‌سازد و ریپلای می‌کند. هرگز استثنا نمی‌اندازد.
-    شمارنده در state (بدون نوشتن اضافهٔ KV). برمی‌گرداند: تعداد کارت‌های ارسال‌شده."""
+    """برای خبرهای همین اجرا (دارای message_id) کارت می‌سازد و ریپلای می‌کند. هرگز استثنا نمی‌اندازد.
+    حالت‌ها (state.cards_mode): off | important (پیش‌فرض) | all. شمارنده در state (بدون نوشتن اضافهٔ KV).
+    برمی‌گرداند: تعداد کارت‌های ارسال‌شده."""
     from . import bot
-    from .config import CARD_BRAND, CARDS_ENABLED, CARDS_MAX_PER_DAY, CARDS_MAX_PER_RUN, CARDS_MIN_HOT, CHANNEL_ID, DRY_RUN
-    if not CARDS_ENABLED or CARDS_MAX_PER_DAY <= 0 or state.get("paused") or not CHANNEL_ID or DRY_RUN:
+    from .config import (
+        CARD_BRAND, CARDS_ALL_MAX_PER_DAY, CARDS_ALL_MAX_PER_RUN, CARDS_ENABLED,
+        CARDS_MAX_PER_DAY, CARDS_MAX_PER_RUN, CARDS_MIN_HOT, CHANNEL_ID, DRY_RUN,
+    )
+    mode = card_mode(state)
+    if not CARDS_ENABLED or mode == "off" or state.get("paused") or not CHANNEL_ID or DRY_RUN:
+        return 0
+    per_day, per_run = (CARDS_ALL_MAX_PER_DAY, CARDS_ALL_MAX_PER_RUN) if mode == "all" else (CARDS_MAX_PER_DAY, CARDS_MAX_PER_RUN)
+    if per_day <= 0:
         return 0
     if state.get("card_date") != today:
         state["card_date"], state["card_count"] = today, 0
     sent = 0
     for item in entries:
-        if sent >= CARDS_MAX_PER_RUN or int(state.get("card_count", 0)) >= CARDS_MAX_PER_DAY:
+        if sent >= per_run or int(state.get("card_count", 0)) >= per_day:
             break
-        if not item.get("message_id") or not is_important(item, CARDS_MIN_HOT):
+        if not item.get("message_id"):
             continue
+        if mode == "all":
+            if item.get("translated") is False or not (item.get("title_fa") or "").strip():
+                continue
+        elif not is_important(item, CARDS_MIN_HOT):
+            continue
+        if sent:
+            _sleep(SEND_GAP_SECONDS)
         try:
             png = render_card(item, CARD_BRAND, _handle(), CATEGORY_LABELS.get(item.get("category"), ""))
             res = bot.send_photo_bytes(CHANNEL_ID, png, caption=_caption(), reply_to=item["message_id"])
@@ -236,7 +262,7 @@ def post_cards(entries: list, state: dict, today: str) -> int:
             state["card_count"] = int(state.get("card_count", 0)) + 1
             state["card_total"] = int(state.get("card_total", 0)) + 1
             item["card_message_id"] = (res.get("result") or {}).get("message_id")
-            print(f"[CARD] posted for {str(item.get('title_fa', ''))[:40]}")
+            print(f"[CARD] posted ({mode}) for {str(item.get('title_fa', ''))[:40]}")
         else:
             print(f"[CARD] send failed: {res}")
             state["card_fail"] = int(state.get("card_fail", 0)) + 1
