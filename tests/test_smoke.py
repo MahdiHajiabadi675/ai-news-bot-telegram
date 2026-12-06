@@ -2681,4 +2681,11 @@ publisher.publish_approved(_cs2)
 check("یکپارچه: خرابی کارت انتشار و ذخیره را نمی‌شکند", any(p.get("id") == "card-int2" for p in _store["published"]) and _store["approved"] == [])
 _cards.post_cards = _orig_pc
 
+# ── فاز ۸: keepalive workflow ──
+_ka_text = open(os.path.join(os.path.dirname(__file__), "..", ".github", "workflows", "keepalive.yml"), encoding="utf-8").read()
+check("keepalive: زمان‌بندی دوبار در ماه + اجرای دستی", "cron: '41 5 1,15 * *'" in _ka_text and "workflow_dispatch:" in _ka_text)
+check("keepalive: مجوز actions و contents نوشتنی", "actions: write" in _ka_text and "contents: write" in _ka_text)
+check("keepalive: خاموش‌شده‌های دستی را دست نمی‌زند", 'select(.state != "disabled_manually")' in _ka_text)
+check("keepalive: commit خالی فقط بعد از ۴۵ روز", "-ge 45" in _ka_text and "--allow-empty" in _ka_text)
+
 print(f"\n{_passed} تست با موفقیت گذشت ✅")

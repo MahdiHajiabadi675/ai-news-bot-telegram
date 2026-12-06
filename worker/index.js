@@ -2974,7 +2974,8 @@ async function checkHeartbeat(env) {
       `⚠️ <b>پایپ‌لاین از کار افتاده؟</b>\n\n` +
       `آخرین اجرای موفق: <b>${Math.floor(ageH)} ساعت پیش</b>\n` +
       `یعنی چند اجرای ساعتی انجام نشده است.\n` +
-      `GitHub Actions و Secrets را چک کن، بعد /health را بفرست.`);
+      `GitHub Actions و Secrets را چک کن، بعد /health را بفرست.\n` +
+      `اگر Actions خاموش شده (بی‌فعالیتی ۶۰ روزه): تب Actions → Enable workflow، یا Keepalive را دستی Run کن.`);
     await saveJSON(env, 'alert_state', { ...alerts, heartbeat_at: new Date().toISOString() });
     console.log('[heartbeat] stale alert sent');
   } catch (e) {

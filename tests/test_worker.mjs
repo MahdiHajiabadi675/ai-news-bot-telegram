@@ -664,6 +664,7 @@ console.log('Engagement features:');
   await Promise.all(pends);
   const staleAlert = calls.find(c => c.method === 'sendMessage' && String(c.body.text).includes('از کار افتاده'));
   check('هشدار: پایپ‌لاین کهنه به ادمین اطلاع می‌دهد', !!staleAlert);
+  check('هشدار کهنگی: راهنمای فعال‌سازی دوبارهٔ Actions دارد', String(staleAlert && staleAlert.body.text).includes('Keepalive'));
 
   calls.length = 0;
   const pends2 = [];
