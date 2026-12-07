@@ -252,6 +252,12 @@ CARDS_ALL_MAX_PER_DAY = max(1, _int_env("CARDS_ALL_MAX_PER_DAY", 40))
 CARDS_ALL_MAX_PER_RUN = max(1, _int_env("CARDS_ALL_MAX_PER_RUN", 6))
 CARD_BRAND = (os.getenv("CARD_BRAND", "اخبار هوش مصنوعی") or "").strip()
 
+# 🔔 هشدار موضوعی (/follow): پیام خصوصی به کسانی که یک کلمه را دنبال کرده‌اند (src/follow.py)
+FOLLOW_ENABLED = os.getenv("FOLLOW_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
+FOLLOW_MAX_DM_PER_DAY = max(1, _int_env("FOLLOW_MAX_DM_PER_DAY", 5))     # سقف پیام برای هر نفر در روز
+FOLLOW_MAX_DM_PER_RUN = max(1, _int_env("FOLLOW_MAX_DM_PER_RUN", 100))   # سقف کل پیام در هر اجرا
+FOLLOW_ITEMS_PER_DM = max(1, _int_env("FOLLOW_ITEMS_PER_DM", 3))         # حداکثر خبر در یک پیام (دایجست)
+
 # 🔎 نشان اعتبار (تأییدشده/احتمالی/شایعه) زیر هر خبر
 TRUST_BADGE_ENABLED = os.getenv("TRUST_BADGE_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
 

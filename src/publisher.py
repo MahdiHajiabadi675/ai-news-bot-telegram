@@ -249,6 +249,14 @@ def publish_approved(state, approved_items=None):
         except Exception as e:  # noqa: BLE001
             print(f"[CARD] skipped: {type(e).__name__}")
 
+    # 🔔 هشدار موضوعی برای دنبال‌کننده‌ها (بعد از ذخیره؛ خطا هیچ‌وقت انتشار را خراب نمی‌کند)
+    if card_candidates:
+        try:
+            from . import follow
+            follow.notify(card_candidates, state, today)
+        except Exception as e:  # noqa: BLE001
+            print(f"[FOLLOW] skipped: {type(e).__name__}")
+
     # آینهٔ بله فقط بعد از ذخیرهٔ کامل وضعیت تلگرام؛ شکست = حذف، بدون صف
     for it in to_mirror:
         bale.mirror(it)

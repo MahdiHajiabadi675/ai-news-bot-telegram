@@ -289,10 +289,11 @@ check('/start: طول کپشن مجاز (زیر ۱۰۲۴)', startMsg.caption.len
 {
   // قاعدهٔ پروژه: هر دستور منو هم دکمه دارد و هم در لیست متن /start آمده است
   const btns = startMsg.reply_markup.inline_keyboard.flat().map(b => b.callback_data);
-  for (const c of ['status', 'pending', 'sources', 'feeds', 'runs', 'dashboard', 'ask', 'quizboard', 'promo', 'stats', 'top', 'weekly', 'tips', 'backup', 'clear']) {
+  for (const c of ['status', 'pending', 'sources', 'feeds', 'runs', 'dashboard', 'ask', 'quizboard', 'promo', 'stats', 'top', 'weekly', 'tips', 'backup', 'clear', 'cards', 'alerts']) {
     check(`/start: دکمهٔ ${c}`, btns.includes('cmd:' + c));
   }
   check('/start: /dashboard در لیست متن', startMsg.caption.includes('/dashboard'));
+  check('/start: /alerts در لیست متن', startMsg.caption.includes('/alerts'));
 }
 check('/start: همهٔ دکمه‌های منو',
   ['cmd:status', 'cmd:pending', 'cmd:sources', 'cmd:feeds', 'cmd:stats', 'cmd:runs', 'cmd:clear', 'auto_on', 'auto_off']
@@ -1303,6 +1304,66 @@ console.log('Cards control (/cards):');
   check('دکمهٔ /start برای کارت‌ها کار می‌کند', last('sendMessage').body.text.includes('کارت تصویری خبرها'));
   await send({ message: { text: '/cards off', chat: { id: 777, type: 'private' }, from: { id: 777, first_name: 'x' } } });
   check('غیرادمین نمی‌تواند /cards را عوض کند', get('state').cards_mode === 'all');
+}
+
+// ───────── /follow: هشدار موضوعی ─────────
+console.log('Follow alerts (/follow, /alerts):');
+{
+  const U = 555;
+  const dm = (text, id = U) => ({ message: { text, chat: { id, type: 'private' }, from: { id, first_name: 'u' } } });
+  const txt = () => last('sendMessage').body.text;
+  set('state', { paused: false, auto_publish_enabled: true });
+  store.delete('follows');
+  await send(dm('/follow'));
+  check('/follow بدون آرگومان: فهرست خالی + راهنما', txt().includes('هنوز موضوعی را دنبال نمی‌کنی'));
+  await send(dm('/follow #OpenAI'));
+  check('/follow: عبارت نرمال‌شده ذخیره می‌شود', JSON.stringify(get('follows').u['555'].t) === '["openai"]' && txt().includes('openai'));
+  await send(dm('/follow ایمنی_AI'));
+  check('/follow: زیرخط به فاصله', get('follows').u['555'].t.includes('ایمنی ai'));
+  await send(dm('/follow openai'));
+  check('/follow: تکراری ثبت نمی‌شود', get('follows').u['555'].t.length === 2 && txt().includes('از قبل'));
+  await send(dm('/follow x'));
+  check('/follow: کلمهٔ کوتاه رد می‌شود', get('follows').u['555'].t.length === 2);
+  for (const w of ['aa1', 'bb2', 'cc3']) await send(dm('/follow ' + w));
+  check('/follow: حداکثر ۵ موضوع', get('follows').u['555'].t.length === 5);
+  await send(dm('/follow dd4'));
+  check('/follow: ششمی رد می‌شود', get('follows').u['555'].t.length === 5 && txt().includes('حداکثر'));
+  await send(dm('/unfollow 1'));
+  check('/unfollow با شماره', !get('follows').u['555'].t.includes('openai') && get('follows').u['555'].t.length === 4);
+  await send(dm('/unfollow BB2'));
+  check('/unfollow با کلمه', !get('follows').u['555'].t.includes('bb2'));
+  await send(dm('/unfollow all'));
+  check('/unfollow all: کاربر حذف می‌شود', !get('follows').u['555']);
+  await send(dm('/unfollow nothing'));
+  check('/unfollow ناموجود: پیام مناسب', txt().includes('نبود'));
+  // سقف نوشتن روزانه
+  env.FOLLOW_MAX_WRITES_PER_DAY = '10';
+  await send(dm('/follow zz9'));
+  const wn = get('follows').w;
+  set('follows', { u: {}, w: { d: wn.d, n: 10 } });
+  await send(dm('/follow yy8'));
+  check('سقف نوشتن روزانه: رد می‌شود', txt().includes('ظرفیت ثبت امروز') && !get('follows').u['555']);
+  delete env.FOLLOW_MAX_WRITES_PER_DAY;
+  // سقف کاربران
+  env.FOLLOW_MAX_USERS = '1';
+  set('follows', { u: { '1': { t: ['a1'], d: '', n: 0 } }, w: { d: '', n: 0 } });
+  await send(dm('/follow openai'));
+  check('سقف کاربران: رد می‌شود', txt().includes('ظرفیت') && !get('follows').u['555']);
+  delete env.FOLLOW_MAX_USERS;
+  // ادمین: خاموش/روشن
+  set('state', { follow_enabled: true });
+  await send(msg('/alerts'));
+  check('/alerts: وضعیت و شمارنده', txt().includes('هشدار موضوعی') && txt().includes('دنبال‌کننده: ۱'));
+  await send(msg('/alerts off'));
+  check('/alerts off: ذخیره در state', get('state').follow_enabled === false);
+  await send(dm('/follow openai'));
+  check('خاموش: /follow غیرفعال است', txt().includes('غیرفعال') && !get('follows').u['555']);
+  await send(msg('/alerts on'));
+  check('/alerts on', get('state').follow_enabled === true);
+  await send(cb('cmd:alerts'));
+  check('دکمهٔ /start برای هشدار موضوعی', txt().includes('هشدار موضوعی'));
+  await send(dm('/alerts', 777));
+  check('غیرادمین به /alerts دسترسی ندارد', !txt().includes('دنبال‌کننده'));
 }
 
 console.log(`\n${passed} تست Worker با موفقیت گذشت ✅`);

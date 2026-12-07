@@ -273,7 +273,7 @@ async function handleCallback(cb, env, BASE, CHANNEL_ID, ADMIN_ID) {
   const itemHash = parts[1] || '';
 
   // دکمه‌های منوی /start → همان دستورها را اجرا می‌کنند
-  const menuCommands = ['status', 'pending', 'sources', 'feeds', 'runs', 'stats', 'clear', 'auto', 'top', 'weekly', 'backup', 'tips', 'dashboard', 'ask', 'quizboard', 'promo', 'learn', 'correct', 'cards'];
+  const menuCommands = ['status', 'pending', 'sources', 'feeds', 'runs', 'stats', 'clear', 'auto', 'top', 'weekly', 'backup', 'tips', 'dashboard', 'ask', 'quizboard', 'promo', 'learn', 'correct', 'cards', 'alerts'];
   if (action === 'cmd' && menuCommands.includes(itemHash)) {
     await answerCallback(BASE, cbId);
     await handleMessage({ text: '/' + itemHash, chat: { id: ADMIN_ID } }, env, BASE, CHANNEL_ID, ADMIN_ID);
@@ -1143,6 +1143,110 @@ async function handleTopicVote(cb, env, BASE, now = Date.now()) {
   }
 }
 
+// ───────────── 🔔 دنبال‌کردن موضوع (/follow) ─────────────
+// KV `follows`: { u: { [chatId]: { t: [عبارت...], at, d, n } }, w: { d, n } }
+// d/n = روز و تعداد پیام‌های ارسال‌شدهٔ امروز (pipeline پایتون می‌نویسد)؛ w = سقف نوشتن روزانهٔ دستورها.
+// normFollowTerm باید دقیقاً با src/follow.py::norm هماهنگ بماند.
+const FOLLOW_MAX_TERMS = 5;
+
+function normFollowTerm(raw) {
+  return String(raw || '').toLowerCase()
+    .replace(/[‌‎‏]/g, ' ')
+    .replace(/ي/g, 'ی').replace(/ك/g, 'ک')
+    .replace(/^#+/, '')
+    .replace(/_/g, ' ')
+    .replace(/[^\p{L}\p{N}\s+.\-]/gu, ' ')
+    .replace(/\s+/g, ' ').trim().slice(0, 30);
+}
+
+function normFollows(raw) {
+  const f = raw && typeof raw === 'object' ? raw : {};
+  if (!f.u || typeof f.u !== 'object') f.u = {};
+  if (!f.w || typeof f.w !== 'object') f.w = { d: '', n: 0 };
+  return f;
+}
+
+function followListText(terms) {
+  if (!terms.length) return 'هنوز موضوعی را دنبال نمی‌کنی.';
+  return terms.map((t, i) => `${faNum(i + 1)}. ${escapeHtml(t)}`).join('\n');
+}
+
+async function handleFollow(text, env, BASE, chatId, now = Date.now()) {
+  const state = await getJSON(env, 'state', {});
+  if (state && state.follow_enabled === false) {
+    await sendMessage(BASE, chatId, '🔕 هشدار موضوعی فعلاً غیرفعال است.');
+    return;
+  }
+  const isUn = /^\/unfollow\b/i.test(text);
+  const arg = text.replace(/^\/(un)?follow(@\w+)?\s*/i, '').trim();
+  const f = normFollows(await getJSON(env, 'follows', {}));
+  const me = f.u[String(chatId)];
+  const terms = me && Array.isArray(me.t) ? me.t : [];
+  const help = '\n\n<code>/follow openai</code> — دنبال‌کردن\n<code>/unfollow openai</code> یا <code>/unfollow 2</code> — حذف\n<code>/follow list</code> — فهرست';
+
+  if (!isUn && (!arg || /^(list|لیست|فهرست)$/i.test(arg))) {
+    await sendMessage(BASE, chatId,
+      `🔔 <b>موضوع‌های دنبال‌شدهٔ تو</b>\n${followListText(terms)}\n\n` +
+      `هر وقت خبری دربارهٔ این کلمه‌ها در کانال منتشر شود، همین‌جا خبر می‌گیری (حداکثر ${faNum(Number(env.FOLLOW_MAX_DM_PER_DAY) || 5)} پیام در روز).` + help);
+    return;
+  }
+  if (isUn && !arg) {
+    await sendMessage(BASE, chatId, `کدام موضوع را حذف کنم؟\n${followListText(terms)}` + help);
+    return;
+  }
+
+  const day = learnToday(now, env);
+  if (f.w.d !== day) f.w = { d: day, n: 0 };
+  const writeCap = Math.max(10, Number(env.FOLLOW_MAX_WRITES_PER_DAY) || 120);
+  if (f.w.n >= writeCap) {
+    await sendMessage(BASE, chatId, '⏳ ظرفیت ثبت امروز پر شده؛ فردا دوباره امتحان کن.');
+    return;
+  }
+
+  if (isUn) {
+    let next;
+    if (/^(all|همه)$/i.test(arg)) next = [];
+    else if (/^\d{1,2}$/.test(arg)) next = terms.filter((_, i) => i !== Number(arg) - 1);
+    else { const k = normFollowTerm(arg); next = terms.filter(t => t !== k); }
+    if (next.length === terms.length) {
+      await sendMessage(BASE, chatId, 'این موضوع در فهرست تو نبود.\n' + followListText(terms));
+      return;
+    }
+    if (next.length) f.u[String(chatId)] = { ...me, t: next };
+    else delete f.u[String(chatId)];
+    f.w.n++;
+    await saveJSON(env, 'follows', f);
+    await sendMessage(BASE, chatId, '✅ حذف شد.\n' + followListText(next));
+    return;
+  }
+
+  const term = normFollowTerm(arg);
+  if (term.length < 2) {
+    await sendMessage(BASE, chatId, 'کلمه خیلی کوتاه یا نامعتبر است. مثال: <code>/follow openai</code>');
+    return;
+  }
+  if (terms.includes(term)) {
+    await sendMessage(BASE, chatId, 'این موضوع را از قبل دنبال می‌کنی.\n' + followListText(terms));
+    return;
+  }
+  if (terms.length >= FOLLOW_MAX_TERMS) {
+    await sendMessage(BASE, chatId, `⚠️ حداکثر ${faNum(FOLLOW_MAX_TERMS)} موضوع می‌شود دنبال کرد. اول یکی را حذف کن:\n${followListText(terms)}` + help);
+    return;
+  }
+  const cap = Math.max(1, Math.min(2000, Number(env.FOLLOW_MAX_USERS) || 300));
+  if (!me && Object.keys(f.u).length >= cap) {
+    await sendMessage(BASE, chatId, '⚠️ ظرفیت هشدار موضوعی پر شده است.');
+    return;
+  }
+  const next = [...terms, term];
+  f.u[String(chatId)] = { ...(me || { at: new Date(now).toISOString(), d: '', n: 0 }), t: next };
+  f.w.n++;
+  await saveJSON(env, 'follows', f);
+  await sendMessage(BASE, chatId,
+    `✅ از این به بعد خبرهای «${escapeHtml(term)}» را همین‌جا می‌گیری.\n${followListText(next)}\n\n` +
+    '<i>اگر ربات را بلاک کنی، دنبال‌کردن‌هایت خودکار پاک می‌شود.</i>');
+}
+
 async function handlePublicMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
   const text = (msg.text || '').trim();
   const chat = msg.chat || {};
@@ -1159,6 +1263,7 @@ async function handlePublicMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
       '• <code>/unsubscribe</code> — قطع اشتراک\n' +
       '• <code>/ask کلمه</code> — جست‌وجو در آرشیو کانال\n' +
       '• <code>/learn</code> — مسیر یادگیری ۳۰روزه (هر روز یک درس)\n' +
+      '• <code>/follow کلمه</code> — هشدار خصوصی برای یک موضوع (مثلاً openai)\n' +
       '• <code>/quiz</code> — کوییز امتیازی · <code>/me</code> امتیاز من · <code>/leaderboard</code> جدول\n' +
       '• <code>/tip متن سوژه</code> — فرستادن خبر/لینک برای بررسی\n\n' +
       '<i>کانال خبری جدا از این چت است.</i>');
@@ -1177,6 +1282,11 @@ async function handlePublicMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
 
   if (/^\/learn\b/i.test(text)) {
     await handleLearn(text, env, BASE, chatId, from);
+    return;
+  }
+
+  if (/^\/(un)?follow\b/i.test(text)) {
+    await handleFollow(text, env, BASE, chatId);
     return;
   }
 
@@ -1245,7 +1355,7 @@ async function handlePublicMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
     return;
   }
 
-  await sendMessage(BASE, chatId, 'دستورها: /learn · /ask کلمه · /quiz · /me · /leaderboard · /subscribe · /unsubscribe · /tip متن سوژه');
+  await sendMessage(BASE, chatId, 'دستورها: /learn · /ask کلمه · /follow کلمه · /quiz · /me · /leaderboard · /subscribe · /unsubscribe · /tip متن سوژه');
 }
 
 async function handleMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
@@ -1328,12 +1438,12 @@ async function handleMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
       '━━━━━━━━━━━━━━\n' +
       '⌨️ <b>دستورهای پرکاربرد</b>\n' +
       '<code>/status</code> · <code>/pending</code> · <code>/stats</code> — وضعیت، صف تایید، آمار\n' +
-      '<code>/auto</code> · <code>/edu</code> · <code>/promo</code> · <code>/cards</code> — خودکار، آموزشی، تبلیغ، کارت\n' +
+      '<code>/auto</code> <code>/edu</code> <code>/promo</code> <code>/cards</code> <code>/alerts</code> — خودکار، آموزش، تبلیغ، کارت، هشدار\n' +
       '<code>/pause</code> · <code>/resume</code> · <code>/clear</code> — توقف، ادامه، پاک‌کردن صف\n' +
-      '<code>/undo</code> · <code>/editlast</code> · <code>/correct</code> · <code>/welcome</code> — حذف، ویرایش، اصلاحیه، خوش‌آمد\n' +
+      '<code>/undo</code> <code>/editlast</code> <code>/correct</code> <code>/welcome</code> — حذف، ویرایش، اصلاحیه، خوش‌آمد\n' +
       '<code>/sources</code> · <code>/feeds</code> · <code>/runs</code> — منابع، فیدها، اجراها\n' +
-      '<code>/dashboard</code> · <code>/top</code> · <code>/weekly</code> · <code>/quizboard</code> — داشبورد، پربازدید، هفتگی، جدول کوییز\n' +
-      '<code>/ask</code> کلمه یا سؤال — آرشیو و پاسخ هوشمند · <code>/learn</code> — مسیر یادگیری',
+      '<code>/dashboard</code> <code>/top</code> <code>/weekly</code> <code>/quizboard</code> — داشبورد، پربازدید، هفتگی، کوییز\n' +
+      '<code>/ask</code> کلمه یا سؤال — آرشیو و پاسخ · <code>/learn</code> — یادگیری',
       {
         inline_keyboard: [
           [
@@ -1359,6 +1469,9 @@ async function handleMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
           [
             { text: '📚 مسیر یادگیری', callback_data: 'cmd:learn' },
             { text: '🖼 کارت‌ها', callback_data: 'cmd:cards' }
+          ],
+          [
+            { text: '🔔 هشدار موضوعی', callback_data: 'cmd:alerts' }
           ],
           [
             { text: '👁 پربازدید', callback_data: 'cmd:top' },
@@ -1471,6 +1584,8 @@ async function handleMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
     await handleQuizCommand(text, env, BASE, ADMIN_ID, msg.from || { id: ADMIN_ID, first_name: 'ادمین' });
   } else if (/^\/learn\b/i.test(text)) {
     await handleLearn(text, env, BASE, ADMIN_ID, msg.from || { id: ADMIN_ID, first_name: 'ادمین' });
+  } else if (/^\/(un)?follow\b/i.test(text)) {
+    await handleFollow(text, env, BASE, ADMIN_ID);
   } else if (text === '/quizboard') {
     const off = (Number(env.DISPLAY_TZ_OFFSET_MIN) || 210) * 60000;
     await sendLong(BASE, ADMIN_ID, leaderboardText(normScores(await getJSON(env, 'quiz_scores', {})), quizWeekId(Date.now(), off)),
@@ -1574,6 +1689,25 @@ async function handleMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
         `📊 امروز (UTC): ${faNum(todayCount)} کارت | تاکنون: ${faNum(Number(state.card_total) || 0)} | خطا: ${faNum(Number(state.card_fail) || 0)}\n\n` +
         'تغییر:\n<code>/cards off</code> — خاموش\n<code>/cards on</code> — فقط خبرهای مهم (پیش‌فرض)\n<code>/cards all</code> — همهٔ پست‌ها (هر کارت یک پیام اضافه در کانال است)\n\n' +
         '<i>سقف روزانه (پیش‌فرض): مهم ۳، همه ۴۰؛ در GitHub با CARDS_MAX_PER_DAY و CARDS_ALL_MAX_PER_DAY تنظیم می‌شود.</i>');
+    }
+  } else if (/^\/alerts\b/i.test(text)) {
+    // 🔔 هشدار موضوعی (/follow کاربران): /alerts (وضعیت) | on | off
+    const arg = (text.split(/\s+/)[1] || '').toLowerCase();
+    if (arg === 'on' || arg === 'off') {
+      await updateState(env, { follow_enabled: arg === 'on' });
+      await sendMessage(BASE, ADMIN_ID, `🔔 هشدار موضوعی: ${arg === 'on' ? 'روشن ✅' : 'خاموش ❌'}\n<i>از اجرای بعدی ربات اعمال می‌شود.</i>`);
+    } else {
+      const f = normFollows(await getJSON(env, 'follows', {}));
+      const users = Object.values(f.u);
+      const termsN = users.reduce((a, u) => a + ((u && u.t) || []).length, 0);
+      const today = new Date().toISOString().slice(0, 10);
+      const sentToday = state.follow_date === today ? Number(state.follow_sent) || 0 : 0;
+      await sendMessage(BASE, ADMIN_ID,
+        `🔔 <b>هشدار موضوعی (/follow)</b>\nوضعیت: ${state.follow_enabled === false ? 'خاموش ❌' : 'روشن ✅'}\n` +
+        `👥 دنبال‌کننده: ${faNum(users.length)} | موضوع: ${faNum(termsN)}\n` +
+        `📨 امروز (UTC): ${faNum(sentToday)} پیام | تاکنون: ${faNum(Number(state.follow_total) || 0)} | خطا: ${faNum(Number(state.follow_fail) || 0)} | بلاک‌شده‌های حذف‌شده: ${faNum(Number(state.follow_removed) || 0)}\n\n` +
+        'تغییر: <code>/alerts on</code> · <code>/alerts off</code>\n' +
+        '<i>سقف پیام برای هر نفر در روز و کل هر اجرا در GitHub با FOLLOW_MAX_DM_PER_DAY و FOLLOW_MAX_DM_PER_RUN تنظیم می‌شود.</i>');
     }
   } else if (/^\/edu/i.test(text)) {
     // پست آموزشی (Gemini + OpenRouter رایگان، بازهٔ طولانی): /edu on | /edu off | /edu (وضعیت)
@@ -3022,7 +3156,7 @@ async function sendBackup(env, BASE, ADMIN_ID) {
     const keys = {};
     const names = ['state', 'seen', 'pending', 'approved', 'published', 'source_stats',
       'feed_health', 'run_log', 'brief_state', 'views_state', 'weekly_state', 'stories',
-      'reactions', 'edu_state', 'digest_state', 'arxiv_state', 'subscribers', 'tips', 'tip_rate', 'tool_state', 'topic_vote', 'ai_usage'];
+      'reactions', 'edu_state', 'digest_state', 'arxiv_state', 'subscribers', 'tips', 'tip_rate', 'tool_state', 'topic_vote', 'ai_usage', 'follows'];
     for (const key of names) {
       const value = await getJSON(env, key, null);
       if (value !== null) keys[key] = value;

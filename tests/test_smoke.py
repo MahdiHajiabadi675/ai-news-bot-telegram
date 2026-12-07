@@ -2688,4 +2688,53 @@ check("keepalive: مجوز actions و contents نوشتنی", "actions: write" i
 check("keepalive: خاموش‌شده‌های دستی را دست نمی‌زند", 'select(.state != "disabled_manually")' in _ka_text)
 check("keepalive: commit خالی فقط بعد از ۴۵ روز", "-ge 45" in _ka_text and "--allow-empty" in _ka_text)
 
+# ── فاز ۹: هشدار موضوعی (/follow) ──
+from src import follow as _follow  # noqa: E402
+check("follow.norm: هشتگ و زیرخط", _follow.norm("#ایمنی_AI") == "ایمنی ai" and _follow.norm("  OpenAI ") == "openai")
+check("follow.norm: ی/ک عربی و نیم‌فاصله", _follow.norm("كيمياء") == "کیمیاء" and _follow.norm("هوش‌مصنوعی") == "هوش مصنوعی")
+_fh = _follow.haystack({"title_fa": "OpenAI مدل تازه داد", "summary_fa": "خلاصه", "hashtags": ["OpenAI", "ایمنی_AI"]})
+check("follow.matches: لاتین با مرز کلمه", _follow.matches("openai", _fh) and not _follow.matches("pen", _fh))
+check("follow.matches: «ai» داخل کلمهٔ دیگر نمی‌خورد", not _follow.matches("ai", _follow.haystack({"title": "He said hello"})))
+check("follow.matches: فارسی و هشتگ", _follow.matches("ایمنی ai", _fh) and _follow.matches("مدل تازه", _fh))
+
+_fk = {"u": {
+    "1": {"t": ["openai"], "d": "", "n": 0},
+    "2": {"t": ["ربات"], "d": "", "n": 0},
+    "3": {"t": ["openai", "claude"], "d": "2099-01-01", "n": 5},
+    "4": {"t": ["openai"], "d": "", "n": 0},
+}}
+_fsent = []
+def _fake_send(chat_id, text, **kw):
+    _fsent.append((str(chat_id), text))
+    if str(chat_id) == "4":
+        return {"ok": False, "error_code": 403}
+    return {"ok": True}
+_fkv = {"follows": _fk}
+_fputs = []
+_orig = (_follow.bot.send_message, _follow.cloudflare_kv.get, _follow.cloudflare_kv.put, _follow._sleep)
+_follow.bot.send_message = _fake_send
+_follow.cloudflare_kv.get = lambda k, d=None: __import__("copy").deepcopy(_fkv.get(k, d))
+_follow.cloudflare_kv.put = lambda k, v: (_fputs.append((k, v)) or _fkv.__setitem__(k, v) or True)
+_follow._sleep = lambda s: None
+_fe = [{"title_fa": "OpenAI مدل تازه داد", "summary_fa": "x", "hashtags": ["OpenAI"], "link": "https://e.com/a", "message_id": 7}]
+_fst = {}
+_follow.notify(_fe, _fst, "2099-01-01")
+_who = [c for c, _ in _fsent]
+check("follow: فقط تطبیق‌دارها پیام می‌گیرند", "1" in _who and "2" not in _who)
+check("follow: سقف روزانهٔ هر نفر رعایت می‌شود", "3" not in _who)
+check("follow: بلاک‌کرده حذف می‌شود", "4" not in _fkv["follows"]["u"] and _fst.get("follow_removed") == 1)
+check("follow: شمارندهٔ کاربر ذخیره می‌شود", _fkv["follows"]["u"]["1"]["n"] == 1 and _fkv["follows"]["u"]["1"]["d"] == "2099-01-01")
+check("follow: فقط یک نوشتن KV و شمارنده‌ها در state", len(_fputs) == 1 and _fst.get("follow_total") == 1 and _fst.get("follow_sent") == 1)
+check("follow: متن پیام لینک پست و راه توقف دارد", "/unfollow" in _fsent[0][1] and "OpenAI" in _fsent[0][1])
+_fsent.clear(); _fputs.clear()
+_follow.notify(_fe, {"follow_enabled": False}, "2099-01-01")
+check("follow: با کلید خاموش هیچ‌چیز نمی‌فرستد", not _fsent and not _fputs)
+_follow.bot.send_message = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom"))
+try:
+    _follow.notify(_fe, {}, "2099-01-02")
+    check("follow: خطا exception نمی‌دهد", True)
+except Exception:
+    check("follow: خطا exception نمی‌دهد", False)
+_follow.bot.send_message, _follow.cloudflare_kv.get, _follow.cloudflare_kv.put, _follow._sleep = _orig
+
 print(f"\n{_passed} تست با موفقیت گذشت ✅")
