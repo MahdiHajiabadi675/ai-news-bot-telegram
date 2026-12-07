@@ -252,6 +252,10 @@ CARDS_ALL_MAX_PER_DAY = max(1, _int_env("CARDS_ALL_MAX_PER_DAY", 40))
 CARDS_ALL_MAX_PER_RUN = max(1, _int_env("CARDS_ALL_MAX_PER_RUN", 6))
 CARD_BRAND = (os.getenv("CARD_BRAND", "اخبار هوش مصنوعی") or "").strip()
 
+# 📖 کلمهٔ روز + /define (src/glossary.py)
+WORD_ENABLED = os.getenv("WORD_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
+WORD_HOUR = _int_env("WORD_HOUR", 10)   # ساعت به وقت ایران
+
 # 🔔 هشدار موضوعی (/follow): پیام خصوصی به کسانی که یک کلمه را دنبال کرده‌اند (src/follow.py)
 FOLLOW_ENABLED = os.getenv("FOLLOW_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
 FOLLOW_MAX_DM_PER_DAY = max(1, _int_env("FOLLOW_MAX_DM_PER_DAY", 5))     # سقف پیام برای هر نفر در روز

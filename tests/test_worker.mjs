@@ -289,11 +289,12 @@ check('/start: طول کپشن مجاز (زیر ۱۰۲۴)', startMsg.caption.len
 {
   // قاعدهٔ پروژه: هر دستور منو هم دکمه دارد و هم در لیست متن /start آمده است
   const btns = startMsg.reply_markup.inline_keyboard.flat().map(b => b.callback_data);
-  for (const c of ['status', 'pending', 'sources', 'feeds', 'runs', 'dashboard', 'ask', 'quizboard', 'promo', 'stats', 'top', 'weekly', 'tips', 'backup', 'clear', 'cards', 'alerts']) {
+  for (const c of ['status', 'pending', 'sources', 'feeds', 'runs', 'dashboard', 'ask', 'quizboard', 'promo', 'stats', 'top', 'weekly', 'tips', 'backup', 'clear', 'cards', 'alerts', 'word']) {
     check(`/start: دکمهٔ ${c}`, btns.includes('cmd:' + c));
   }
   check('/start: /dashboard در لیست متن', startMsg.caption.includes('/dashboard'));
   check('/start: /alerts در لیست متن', startMsg.caption.includes('/alerts'));
+  check('/start: /word و /define در لیست متن', startMsg.caption.includes('/word') && startMsg.caption.includes('/define'));
 }
 check('/start: همهٔ دکمه‌های منو',
   ['cmd:status', 'cmd:pending', 'cmd:sources', 'cmd:feeds', 'cmd:stats', 'cmd:runs', 'cmd:clear', 'auto_on', 'auto_off']
@@ -1364,6 +1365,53 @@ console.log('Follow alerts (/follow, /alerts):');
   check('دکمهٔ /start برای هشدار موضوعی', txt().includes('هشدار موضوعی'));
   await send(dm('/alerts', 777));
   check('غیرادمین به /alerts دسترسی ندارد', !txt().includes('دنبال‌کننده'));
+}
+
+// ───────── /define و /word: واژه‌نامه و کلمهٔ روز ─────────
+console.log('Glossary (/define, /word):');
+{
+  const U = 556;
+  const dm = (text, id = U) => ({ message: { text, chat: { id, type: 'private' }, from: { id, first_name: 'u' } } });
+  const txt = () => last('sendMessage').body.text;
+  set('state', { paused: false, auto_publish_enabled: true });
+  store.delete('glossary');
+  await send(dm('/define token'));
+  check('/define بدون بانک: پیام آماده‌نبودن', txt().includes('هنوز آماده نیست'));
+  set('glossary', [
+    { i: 0, e: 'Token', f: 'توکن', d: 'تکه‌ای از متن.', x: 'مثال یک', a: [] },
+    { i: 1, e: 'Hallucination', f: 'توهم مدل', d: 'جواب ساختگی.', x: 'مثال دو', a: ['توهم'] },
+    { i: 2, e: 'Tokenizer', f: 'توکنایزر', d: 'برش متن.', x: 'مثال سه', a: [] },
+    { i: 3, e: 'Agent', f: 'ایجنت', d: 'عامل.', x: 'مثال چهار', a: ['agents'] },
+  ]);
+  await send(dm('/define TOKEN'));
+  check('/define: تطبیق دقیق (حروف کوچک/بزرگ مهم نیست)', txt().includes('تکه‌ای از متن') && txt().includes('مثال یک') && !txt().includes('برش متن'));
+  await send(dm('/define توهم'));
+  check('/define: نام فارسی/نام دیگر', txt().includes('جواب ساختگی'));
+  await send(dm('/define agen'));
+  check('/define: یک تطبیق نزدیک مستقیم نمایش داده می‌شود', txt().includes('عامل.'));
+  await send(dm('/define tok'));
+  // Token و Tokenizer هر دو با tok شروع می‌شوند
+  check('/define: چند گزینه → فهرست پیشنهاد', txt().includes('منظورت کدام') && txt().includes('/define Token') && txt().includes('/define Tokenizer'));
+  await send(dm('/define zzzzz'));
+  check('/define: ناموجود', txt().includes('در واژه‌نامه نیست'));
+  await send(dm('/define list'));
+  check('/define list: همهٔ اصطلاحات', txt().includes('Hallucination') && txt().includes('۴ اصطلاح'));
+  await send(dm('/define'));
+  check('/define بدون آرگومان: فهرست', txt().includes('واژه‌نامهٔ هوش مصنوعی'));
+  // ادمین: /word
+  set('word_state', { count: 3, last_day: '2026-12-06' });
+  await send(msg('/word'));
+  check('/word: وضعیت', txt().includes('کلمهٔ روز') && txt().includes('اصطلاحات: ۴') && txt().includes('2026-12-06'));
+  await send(msg('/word off'));
+  check('/word off', get('state').word_enabled === false);
+  await send(msg('/word now'));
+  check('/word now: پرچم فوری', get('state').word_force === true);
+  await send(msg('/word on'));
+  check('/word on', get('state').word_enabled === true);
+  await send(cb('cmd:word'));
+  check('دکمهٔ /start برای کلمهٔ روز', txt().includes('کلمهٔ روز'));
+  await send(dm('/word off', 777));
+  check('غیرادمین نمی‌تواند /word را عوض کند', get('state').word_enabled === true);
 }
 
 console.log(`\n${passed} تست Worker با موفقیت گذشت ✅`);

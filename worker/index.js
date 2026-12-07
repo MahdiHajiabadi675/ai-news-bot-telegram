@@ -273,7 +273,7 @@ async function handleCallback(cb, env, BASE, CHANNEL_ID, ADMIN_ID) {
   const itemHash = parts[1] || '';
 
   // دکمه‌های منوی /start → همان دستورها را اجرا می‌کنند
-  const menuCommands = ['status', 'pending', 'sources', 'feeds', 'runs', 'stats', 'clear', 'auto', 'top', 'weekly', 'backup', 'tips', 'dashboard', 'ask', 'quizboard', 'promo', 'learn', 'correct', 'cards', 'alerts'];
+  const menuCommands = ['status', 'pending', 'sources', 'feeds', 'runs', 'stats', 'clear', 'auto', 'top', 'weekly', 'backup', 'tips', 'dashboard', 'ask', 'quizboard', 'promo', 'learn', 'correct', 'cards', 'alerts', 'word'];
   if (action === 'cmd' && menuCommands.includes(itemHash)) {
     await answerCallback(BASE, cbId);
     await handleMessage({ text: '/' + itemHash, chat: { id: ADMIN_ID } }, env, BASE, CHANNEL_ID, ADMIN_ID);
@@ -1143,6 +1143,49 @@ async function handleTopicVote(cb, env, BASE, now = Date.now()) {
   }
 }
 
+// ───────────── 📖 واژه‌نامه (/define) ─────────────
+// KV `glossary` را src/glossary.py می‌نویسد: [{ i, e (انگلیسی), f (فارسی), d (توضیح), x (مثال), a (نام‌های دیگر) }]
+function glossaryCard(g) {
+  return `📖 <b>${escapeHtml(g.f)}</b>\n<code>${escapeHtml(g.e)}</code>\n\n${escapeHtml(g.d)}\n\n💡 <i>مثال:</i> ${escapeHtml(g.x)}`;
+}
+
+function findGlossary(list, raw) {
+  const q = normFollowTerm(raw);
+  if (q.length < 2) return { exact: null, near: [] };
+  const keysOf = (g) => [g.e, g.f, ...(Array.isArray(g.a) ? g.a : [])].map(normFollowTerm).filter(Boolean);
+  const exact = list.find(g => keysOf(g).includes(q)) || null;
+  if (exact) return { exact, near: [] };
+  const near = list.filter(g => keysOf(g).some(k => k.startsWith(q) || (q.length >= 3 && k.includes(q))));
+  return { exact: null, near: near.slice(0, 5) };
+}
+
+async function handleDefine(text, env, BASE, chatId) {
+  const arg = text.replace(/^\/define(@\w+)?\s*/i, '').trim();
+  const list = await getJSON(env, 'glossary', []);
+  if (!Array.isArray(list) || !list.length) {
+    await sendMessage(BASE, chatId, 'واژه‌نامه هنوز آماده نیست؛ بعد از اجرای بعدی ربات فعال می‌شود.');
+    return;
+  }
+  if (!arg || /^(list|لیست|فهرست)$/i.test(arg)) {
+    await sendLong(BASE, chatId,
+      `📖 <b>واژه‌نامهٔ هوش مصنوعی (${faNum(list.length)} اصطلاح)</b>\n` +
+      list.map(g => `<code>${escapeHtml(g.e)}</code>`).join(' · ') +
+      '\n\nمعنی هر کدام: <code>/define token</code> (فارسی هم می‌شود: <code>/define توهم</code>)');
+    return;
+  }
+  const { exact, near } = findGlossary(list, arg);
+  if (exact) {
+    await sendMessage(BASE, chatId, glossaryCard(exact));
+  } else if (near.length === 1) {
+    await sendMessage(BASE, chatId, glossaryCard(near[0]));
+  } else if (near.length > 1) {
+    await sendMessage(BASE, chatId,
+      'منظورت کدام است؟\n' + near.map(g => `• <code>/define ${escapeHtml(g.e)}</code> — ${escapeHtml(g.f)}`).join('\n'));
+  } else {
+    await sendMessage(BASE, chatId, 'این اصطلاح در واژه‌نامه نیست. فهرست همه: <code>/define list</code>');
+  }
+}
+
 // ───────────── 🔔 دنبال‌کردن موضوع (/follow) ─────────────
 // KV `follows`: { u: { [chatId]: { t: [عبارت...], at, d, n } }, w: { d, n } }
 // d/n = روز و تعداد پیام‌های ارسال‌شدهٔ امروز (pipeline پایتون می‌نویسد)؛ w = سقف نوشتن روزانهٔ دستورها.
@@ -1264,6 +1307,7 @@ async function handlePublicMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
       '• <code>/ask کلمه</code> — جست‌وجو در آرشیو کانال\n' +
       '• <code>/learn</code> — مسیر یادگیری ۳۰روزه (هر روز یک درس)\n' +
       '• <code>/follow کلمه</code> — هشدار خصوصی برای یک موضوع (مثلاً openai)\n' +
+      '• <code>/define اصطلاح</code> — معنی ساده (مثلاً token یا توهم)\n' +
       '• <code>/quiz</code> — کوییز امتیازی · <code>/me</code> امتیاز من · <code>/leaderboard</code> جدول\n' +
       '• <code>/tip متن سوژه</code> — فرستادن خبر/لینک برای بررسی\n\n' +
       '<i>کانال خبری جدا از این چت است.</i>');
@@ -1287,6 +1331,11 @@ async function handlePublicMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
 
   if (/^\/(un)?follow\b/i.test(text)) {
     await handleFollow(text, env, BASE, chatId);
+    return;
+  }
+
+  if (/^\/define\b/i.test(text)) {
+    await handleDefine(text, env, BASE, chatId);
     return;
   }
 
@@ -1355,7 +1404,7 @@ async function handlePublicMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
     return;
   }
 
-  await sendMessage(BASE, chatId, 'دستورها: /learn · /ask کلمه · /follow کلمه · /quiz · /me · /leaderboard · /subscribe · /unsubscribe · /tip متن سوژه');
+  await sendMessage(BASE, chatId, 'دستورها: /learn · /ask کلمه · /define اصطلاح · /follow کلمه · /quiz · /me · /leaderboard · /subscribe · /unsubscribe · /tip متن سوژه');
 }
 
 async function handleMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
@@ -1427,7 +1476,7 @@ async function handleMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
 
     await sendStartMessage(BASE, ADMIN_ID,
       '🤖 <b>ربات مدیریت اخبار AI</b>\n' +
-      '<i>جمع‌آوری، ترجمه و انتشار هوشمند</i>\n\n' +
+      '\n' +
       '━━━━━━━━━━━━━━\n' +
       '📊 <b>وضعیت لحظه‌ای</b>\n' +
       `├ وضعیت: ${active}\n` +
@@ -1438,12 +1487,12 @@ async function handleMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
       '━━━━━━━━━━━━━━\n' +
       '⌨️ <b>دستورهای پرکاربرد</b>\n' +
       '<code>/status</code> · <code>/pending</code> · <code>/stats</code> — وضعیت، صف تایید، آمار\n' +
-      '<code>/auto</code> <code>/edu</code> <code>/promo</code> <code>/cards</code> <code>/alerts</code> — خودکار، آموزش، تبلیغ، کارت، هشدار\n' +
+      '<code>/auto</code> <code>/edu</code> <code>/promo</code> <code>/cards</code> <code>/alerts</code> <code>/word</code> — خودکار، آموزش، تبلیغ، کارت، هشدار، واژه\n' +
       '<code>/pause</code> · <code>/resume</code> · <code>/clear</code> — توقف، ادامه، پاک‌کردن صف\n' +
       '<code>/undo</code> <code>/editlast</code> <code>/correct</code> <code>/welcome</code> — حذف، ویرایش، اصلاحیه، خوش‌آمد\n' +
       '<code>/sources</code> · <code>/feeds</code> · <code>/runs</code> — منابع، فیدها، اجراها\n' +
       '<code>/dashboard</code> <code>/top</code> <code>/weekly</code> <code>/quizboard</code> — داشبورد، پربازدید، هفتگی، کوییز\n' +
-      '<code>/ask</code> کلمه یا سؤال — آرشیو و پاسخ · <code>/learn</code> — یادگیری',
+      '<code>/ask</code> <code>/learn</code> <code>/define</code> — جست‌وجو و پاسخ، یادگیری، واژه‌نامه',
       {
         inline_keyboard: [
           [
@@ -1471,7 +1520,8 @@ async function handleMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
             { text: '🖼 کارت‌ها', callback_data: 'cmd:cards' }
           ],
           [
-            { text: '🔔 هشدار موضوعی', callback_data: 'cmd:alerts' }
+            { text: '🔔 هشدار موضوعی', callback_data: 'cmd:alerts' },
+            { text: '📖 کلمهٔ روز', callback_data: 'cmd:word' }
           ],
           [
             { text: '👁 پربازدید', callback_data: 'cmd:top' },
@@ -1586,6 +1636,8 @@ async function handleMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
     await handleLearn(text, env, BASE, ADMIN_ID, msg.from || { id: ADMIN_ID, first_name: 'ادمین' });
   } else if (/^\/(un)?follow\b/i.test(text)) {
     await handleFollow(text, env, BASE, ADMIN_ID);
+  } else if (/^\/define\b/i.test(text)) {
+    await handleDefine(text, env, BASE, ADMIN_ID);
   } else if (text === '/quizboard') {
     const off = (Number(env.DISPLAY_TZ_OFFSET_MIN) || 210) * 60000;
     await sendLong(BASE, ADMIN_ID, leaderboardText(normScores(await getJSON(env, 'quiz_scores', {})), quizWeekId(Date.now(), off)),
@@ -1689,6 +1741,25 @@ async function handleMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
         `📊 امروز (UTC): ${faNum(todayCount)} کارت | تاکنون: ${faNum(Number(state.card_total) || 0)} | خطا: ${faNum(Number(state.card_fail) || 0)}\n\n` +
         'تغییر:\n<code>/cards off</code> — خاموش\n<code>/cards on</code> — فقط خبرهای مهم (پیش‌فرض)\n<code>/cards all</code> — همهٔ پست‌ها (هر کارت یک پیام اضافه در کانال است)\n\n' +
         '<i>سقف روزانه (پیش‌فرض): مهم ۳، همه ۴۰؛ در GitHub با CARDS_MAX_PER_DAY و CARDS_ALL_MAX_PER_DAY تنظیم می‌شود.</i>');
+    }
+  } else if (/^\/word\b/i.test(text)) {
+    // 📖 کلمهٔ روز در کانال: /word (وضعیت) | on | off | now (در اجرای بعدی pipeline)
+    const arg = (text.split(/\s+/)[1] || '').toLowerCase();
+    if (arg === 'on' || arg === 'off') {
+      await updateState(env, { word_enabled: arg === 'on' });
+      await sendMessage(BASE, ADMIN_ID, `📖 کلمهٔ روز: ${arg === 'on' ? 'روشن ✅' : 'خاموش ❌'}`);
+    } else if (arg === 'now') {
+      await updateState(env, { word_force: true });
+      await sendMessage(BASE, ADMIN_ID, '⏳ کلمهٔ روز در اجرای بعدی ربات منتشر می‌شود.');
+    } else {
+      const ws = await getJSON(env, 'word_state', {});
+      const gl = await getJSON(env, 'glossary', []);
+      await sendMessage(BASE, ADMIN_ID,
+        `📖 <b>کلمهٔ روز</b>\nوضعیت: ${state.word_enabled === false ? 'خاموش ❌' : 'روشن ✅'}\n` +
+        `📚 اصطلاحات: ${faNum(Array.isArray(gl) ? gl.length : 0)} | منتشرشده: ${faNum(Number(ws.count) || 0)}\n` +
+        `🕐 آخرین روز انتشار: ${escapeHtml(String(ws.last_day || 'هنوز نرفته'))}\n` +
+        (state.word_force ? '⏳ ارسال فوری در اجرای بعدی در صف است.\n' : '') +
+        '\nتغییر: <code>/word on</code> · <code>/word off</code> · <code>/word now</code>');
     }
   } else if (/^\/alerts\b/i.test(text)) {
     // 🔔 هشدار موضوعی (/follow کاربران): /alerts (وضعیت) | on | off

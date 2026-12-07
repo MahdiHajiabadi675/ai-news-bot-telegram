@@ -2737,4 +2737,40 @@ except Exception:
     check("follow: خطا exception نمی‌دهد", False)
 _follow.bot.send_message, _follow.cloudflare_kv.get, _follow.cloudflare_kv.put, _follow._sleep = _orig
 
+# ── فاز ۱۱: واژه‌نامه و کلمهٔ روز ──
+from datetime import datetime as _dt  # noqa: E402
+from src import glossary as _gl  # noqa: E402
+check("glossary: بانک بزرگ و بدون تکرار", len(_gl.TERMS) >= 60 and len({t[0].lower() for t in _gl.TERMS}) == len(_gl.TERMS))
+check("glossary: همهٔ فیلدها پر", all(t[0] and t[1] and len(t[2]) > 20 and t[3] for t in _gl.TERMS))
+check("glossary: هر پست زیر سقف تلگرام", all(len(_gl.format_post(i)) < 1000 for i in range(len(_gl.TERMS))))
+check("glossary: پست شامل نام فارسی/انگلیسی/مثال", all(x in _gl.format_post(0) for x in ("کلمهٔ روز", "LLM", "مثال", "/define")))
+check("glossary: فرمت پست HTML-امن", "<script" not in _gl.format_post(0) and _gl.format_post(len(_gl.TERMS)) == _gl.format_post(0))
+# ایران = UTC+3:30 → ساعت ۱۰ ایران = ۰۶:۳۰ UTC
+check("glossary.is_due: ساعت ۱۰ ایران", _gl.is_due({}, _dt(2026, 12, 7, 6, 40)))
+check("glossary.is_due: ساعت دیگر نه", not _gl.is_due({}, _dt(2026, 12, 7, 12, 0)))
+check("glossary.is_due: همان روز دوباره نه", not _gl.is_due({"last_day": "2026-12-07"}, _dt(2026, 12, 7, 6, 40)))
+check("glossary.is_due: روز بعد بله", _gl.is_due({"last_day": "2026-12-06"}, _dt(2026, 12, 7, 6, 40)))
+check("glossary.is_due: force", _gl.is_due({"last_day": "2026-12-07"}, _dt(2026, 12, 7, 12, 0), force=True))
+_gkv, _gsent = {}, []
+_gorig = (_gl.cloudflare_kv.get, _gl.cloudflare_kv.put, _gl.send_message, _gl.CHANNEL_ID, _gl.DRY_RUN)
+_gl.cloudflare_kv.get = lambda k, d=None: _gkv.get(k, d)
+_gl.cloudflare_kv.put = lambda k, v: (_gkv.__setitem__(k, v) or True)
+_gl.send_message = lambda c, t, **kw: (_gsent.append(t) or {"ok": True})
+_gl.CHANNEL_ID, _gl.DRY_RUN = "@chan", False
+_gst = {}
+_gl.maybe_post(_gst, now=_dt(2026, 12, 7, 6, 40))
+check("glossary.maybe_post: ارسال و ثبت وضعیت", len(_gsent) == 1 and _gkv["word_state"]["idx"] == 1 and _gkv["word_state"]["last_day"] == "2026-12-07")
+_gl.maybe_post(_gst, now=_dt(2026, 12, 7, 7, 0))
+check("glossary.maybe_post: روزی یک‌بار", len(_gsent) == 1)
+_gl.maybe_post({"word_enabled": False}, now=_dt(2026, 12, 8, 6, 40))
+check("glossary.maybe_post: با کلید خاموش نمی‌فرستد", len(_gsent) == 1)
+_gl.maybe_post({"word_force": True}, now=_dt(2026, 12, 8, 12, 0))
+check("glossary.maybe_post: force بیرون از ساعت می‌فرستد", len(_gsent) == 2)
+_fs = {"word_force": True}
+_gl.maybe_post(_fs, now=_dt(2026, 12, 8, 12, 0))
+check("glossary.maybe_post: پرچم force پاک می‌شود", _fs["word_force"] is False)
+check("glossary.sync: اولین بار می‌نویسد", _gl.sync() is True and len(_gkv["glossary"]) == len(_gl.TERMS))
+check("glossary.sync: بدون تغییر نمی‌نویسد", _gl.sync() is False)
+_gl.cloudflare_kv.get, _gl.cloudflare_kv.put, _gl.send_message, _gl.CHANNEL_ID, _gl.DRY_RUN = _gorig
+
 print(f"\n{_passed} تست با موفقیت گذشت ✅")

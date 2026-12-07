@@ -39,6 +39,7 @@ from src.bot import poll_updates, _send_review, notify_admin_new, send_message
 from src.publisher import publish_approved
 from src import edu_post
 from src import quiz
+from src import glossary
 from src import learn
 from src import digest
 from src import arxiv_daily
@@ -410,6 +411,7 @@ def _run(force=False):
     # 3.9 بانک سؤال کوییز خصوصی (/quiz در چت ربات) → KV؛ فقط وقتی بانک عوض شده نوشته می‌شود
     _safe("quiz_bank", quiz.sync_bank)
     _safe("learn_course", learn.sync_course)
+    _safe("glossary", glossary.sync)
 
     # 4. پست آموزشی (فقط متن) — قبل از انتشار اخبار، تا اگر انتشار طول کشید یا
     #    اجرا به تایم‌اوت نزدیک شد، اسلات آموزشی از دست نرود.
@@ -439,6 +441,7 @@ def _run(force=False):
     # 9.6 🛠 ابزار رایگان هفته + 🗳 رأی‌گیری موضوع پست آموزشی (بدون مدل)
     state = _safe("tool_of_week", tool_of_week.maybe_post, state, default=state)
     state = _safe("topic_vote", topic_vote.maybe_run, state, default=state)
+    state = _safe("word", glossary.maybe_post, state, default=state)
 
     # 10. Save state
     state = set_stage(state, "waiting")
