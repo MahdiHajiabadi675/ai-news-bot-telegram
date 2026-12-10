@@ -1,0 +1,53 @@
+name: Archive
+
+# آرشیو دائمی اخبار در خود ریپو (رایگان): هر ۶ ساعت خبرهای تازهٔ Worker به فایل‌های ماهانهٔ
+# archive/data/YYYY-MM.json اضافه می‌شوند و سایت از همین فایل‌ها ساخته می‌شود (سقف ۳۰۰ خبر برداشته می‌شود).
+# commit با GITHUB_TOKEN «فعالیت ریپو» حساب می‌شود و workflowها را از خاموش‌شدن ۶۰‌روزه هم نجات می‌دهد.
+# پیش‌نیاز: همان Variable به نام SITE_API_URL که برای سایت تنظیم کرده‌ای؛ بدون آن بی‌صدا رد می‌شود.
+on:
+  schedule:
+    - cron: '47 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: archive
+  cancel-in-progress: false
+
+jobs:
+  archive:
+    if: ${{ vars.SITE_API_URL != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Sync archive
+        env:
+          SITE_API_URL: ${{ vars.SITE_API_URL }}
+        run: python site/archive_sync.py
+      - name: Commit and push
+        id: commit
+        run: |
+          git add archive/data
+          if git diff --cached --quiet; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "no archive changes"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore: archive sync"
+          git pull --rebase --autostash || true
+          git push
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+      - name: Rebuild site
+        if: steps.commit.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run site.yml || echo "::warning::could not trigger site build"
