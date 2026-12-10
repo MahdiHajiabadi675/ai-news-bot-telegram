@@ -49,7 +49,26 @@ def clean(it) -> dict | None:
         "published_at": str(it.get("published_at")),
         "tags": [re.sub(r"[^\w]", "", str(t))[:30] for t in (it.get("tags") or [])[:6] if t],
         "message_id": it.get("message_id") if isinstance(it.get("message_id"), int) else None,
+        "trust": build.clip(it.get("trust"), 100),
+        "correction": build.clip(it.get("correction"), 300),
     }
+
+
+def formatting_trust(p) -> str:
+    """نشان اعتبار برای ردیف خامِ بکاپ (همان منطق Worker/formatting.py؛ بدون import کردن src)."""
+    labels = {"confirmed": "✅ تأییدشده", "likely": "🟡 احتمالی", "rumor": "⚠️ تأییدنشده (شایعه‌نما)"}
+    label = labels.get(p.get("confidence"))
+    if not label or not p.get("source"):
+        return ""
+    if p.get("category") == "fast_track":
+        basis = "اعلام رسمی"
+    elif p.get("confidence") == "confirmed":
+        basis = "چند منبع مستقل" if int(p.get("corroborated_by") or 0) >= 2 else "منبع معتبر"
+    elif p.get("confidence") == "likely":
+        basis = "منبع واحد، هنوز تأیید مستقل نشده"
+    else:
+        basis = "تأیید رسمی نشده"
+    return f"{label} · {basis}"
 
 
 def from_published(p) -> dict | None:
@@ -64,6 +83,8 @@ def from_published(p) -> dict | None:
         "published_at": p.get("published_at"),
         "tags": p.get("hashtags"),
         "message_id": p.get("message_id"),
+        "trust": formatting_trust(p),
+        "correction": (p.get("correction") or {}).get("text") if isinstance(p.get("correction"), dict) else "",
     })
 
 

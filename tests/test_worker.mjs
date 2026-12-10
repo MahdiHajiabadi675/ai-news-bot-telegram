@@ -521,6 +521,16 @@ console.log('Public feed & API:');
   const fb = await apiFull.json();
   check('api/news?full=1: فیلدهای وب‌سایت', fb.items[0].id === 'abc123' && fb.items[0].summary === 'خلاصهٔ خبر'
     && fb.items[0].message_id === 42 && fb.items[0].tags.length === 2 && fb.channel === 'chan');
+  set('published', [
+    { id: 't1', title_fa: 'با اصلاحیه', source: 'S', link: 'https://e.com/1', confidence: 'confirmed', corroborated_by: 2,
+      correction: { text: '  عدد   درست ۵۰ است ', at: 'x' }, published: true, published_at: new Date().toISOString() },
+    { id: 't2', title_fa: 'بدون نشان', published: true, published_at: new Date().toISOString() },
+  ]);
+  const apiTrust = await (await worker.fetch(new Request('https://w.example/api/news?full=1&limit=299'), env)).json();
+  const byId = Object.fromEntries(apiTrust.items.map(x => [x.id, x]));
+  check('api/news?full=1: نشان اعتبار و اصلاحیه', byId.t1.trust.includes('تأییدشده') && byId.t1.trust.includes('چند منبع مستقل')
+    && byId.t1.correction === 'عدد درست ۵۰ است');
+  check('api/news?full=1: بدون نشان/اصلاحیه رشتهٔ خالی', byId.t2.trust === '' && byId.t2.correction === '');
   const many = Array.from({ length: 350 }, (_, i) => ({ id: 'n' + i, title_fa: 't' + i, published: true, published_at: new Date().toISOString() }));
   set('published', many);
   const capped = await (await worker.fetch(new Request('https://w.example/api/news?full=1&limit=999'), env)).json();

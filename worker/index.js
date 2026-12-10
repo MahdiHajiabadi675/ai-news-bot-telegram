@@ -74,6 +74,8 @@ export default {
             summary: String(p.summary_fa || p.summary || '').slice(0, 600),
             tags: Array.isArray(p.hashtags) ? p.hashtags.slice(0, 6) : [],
             message_id: Number.isInteger(p.message_id) ? p.message_id : null,
+            trust: trustBadge(p, env),
+            correction: p.correction && String(p.correction.text || '').trim() ? clip(String(p.correction.text).replace(/\s+/g, ' ').trim(), 300) : '',
           };
         });
       const payload = { count: items.length, items };

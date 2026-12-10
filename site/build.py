@@ -24,12 +24,17 @@ import re
 import shutil
 import sys
 import time
+import ast
 import urllib.request
+from urllib.parse import quote
 from datetime import datetime, timezone
 from pathlib import Path
 
 PAGE_SIZE = 50
 HOME_COUNT = 40
+TAG_MIN = 3        # حداقل خبر برای ساخت صفحهٔ موضوع
+TAG_HOME = 12      # تعداد موضوع‌های پرتکرار در صفحهٔ اصلی
+FEED_COUNT = 50
 SEARCH_MAX = 2000   # جست‌وجوی سمت کلاینت فقط روی تازه‌ترین‌ها؛ قدیمی‌تر از طریق صفحه‌های آرشیو
 
 CATEGORY_LABELS = {
@@ -164,6 +169,8 @@ def prepare_items(raw_items):
             "published_at": it.get("published_at") or "",
             "tags": [re.sub(r"[^\w]", "", str(t))[:30] for t in (it.get("tags") or [])[:6] if t],
             "message_id": it.get("message_id") if isinstance(it.get("message_id"), int) else None,
+            "trust": clip(it.get("trust"), 100),
+            "correction": clip(it.get("correction"), 300),
         })
     items.sort(key=lambda x: x["published_at"] or "", reverse=True)
     return items
@@ -179,6 +186,51 @@ def merge_sources(archived, live):
         key = base or hashlib.sha1((str(it.get("link") or "") + str(it.get("title") or "")).encode("utf-8")).hexdigest()[:12]
         merged[key] = it
     return list(merged.values())
+
+
+def load_glossary():
+    """اصطلاحات واژه‌نامه را از src/glossary.py می‌خواند بدون import (آن ماژول به requests و KV وابسته است)."""
+    path = Path(__file__).resolve().parent.parent / "src" / "glossary.py"
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in tree.body:
+            if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "TERMS" for t in node.targets):
+                rows = ast.literal_eval(node.value)
+                return [{"e": r[0], "f": r[1], "d": r[2], "x": r[3]} for r in rows if len(r) >= 4]
+    except (OSError, SyntaxError, ValueError):
+        pass
+    return []
+
+
+def tag_groups(items):
+    """{تگ: [خبر...]} برای تگ‌هایی که حداقل TAG_MIN خبر دارند (تگ‌ها قبلاً فقط حروف/عدد/زیرخط‌اند)."""
+    groups = {}
+    for it in items:
+        for t in dict.fromkeys(it["tags"]):
+            if t:
+                groups.setdefault(t, []).append(it)
+    return {t: v for t, v in groups.items() if len(v) >= TAG_MIN}
+
+
+def month_groups(items):
+    """{YYYY-MM: [خبر...]} (جدید به قدیم)."""
+    groups = {}
+    for it in items:
+        d = parse_dt(it["published_at"])
+        if d:
+            groups.setdefault(d.strftime("%Y-%m"), []).append(it)
+    return dict(sorted(groups.items(), reverse=True))
+
+
+def month_label(key) -> str:
+    y, m = int(key[:4]), int(key[5:7])
+    jy, jm, _ = to_jalali(y, m, 15)
+    return f"{JALALI_MONTHS[jm - 1]} {faNum(jy)}"
+
+
+def rfc822(s) -> str:
+    d = parse_dt(s) or datetime.now(timezone.utc)
+    return d.astimezone(timezone.utc).strftime("%a, %d %b %Y %H:%M:%S +0000")
 
 
 # ───────────────────────── قالب ─────────────────────────
@@ -206,6 +258,9 @@ article.post .summary{font-size:1.05rem;white-space:pre-line}
 .tags{margin-top:14px;display:flex;gap:8px;flex-wrap:wrap;color:var(--muted);font-size:.85rem}
 .pager{display:flex;gap:10px;justify-content:center;margin-top:24px;flex-wrap:wrap}
 footer{border-top:1px solid var(--line);padding:18px 0;color:var(--muted);font-size:.85rem;text-align:center}
+.trust{font-size:.9rem;margin:.4em 0;color:var(--muted)}
+.corr{border:1px solid #c0392b;border-radius:10px;padding:10px 12px;margin:.8em 0;background:rgba(192,57,43,.08)}
+.mlist a{display:block;padding:6px 0;border-bottom:1px solid var(--line)}
 .empty{text-align:center;color:var(--muted);padding:40px 0}
 """
 
@@ -215,6 +270,9 @@ class Site:
         self.base = base_url.rstrip("/")
         self.title = title
         self.channel = safe_url(channel_url)
+        self.has_glossary = False
+        self.has_feed = False
+        self.tag_set = set()
 
     def url(self, path):
         return f"{self.base}/{path.lstrip('/')}" if self.base else "/" + path.lstrip("/")
@@ -228,6 +286,16 @@ class Site:
         canon = f'<link rel="canonical" href="{esc(self.url(path))}">' if canonical and self.base else ""
         og = (f'<meta property="og:title" content="{esc(title)}"><meta property="og:description" content="{esc(desc)}">'
               f'<meta property="og:type" content="website"><meta property="og:locale" content="fa_IR">')
+        feed = (f'<link rel="alternate" type="application/rss+xml" title="{esc(self.title)}" href="{esc(self.url("feed.xml"))}">'
+                if self.has_feed and self.base else "")
+        extra_head = feed + extra_head
+        links = []
+        if self.has_glossary:
+            links.append(f'<a href="{self.rel(depth, "glossary.html")}">واژه‌نامه</a>')
+        if self.has_feed:
+            links.append(f'<a href="{self.rel(depth, "feed.xml")}">RSS</a>')
+        links.append(f'<a href="{self.rel(depth, "archive/1.html")}">آرشیو</a>')
+        foot_links = " · ".join(links)
         return (
             '<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
@@ -235,13 +303,13 @@ class Site:
             f"{canon}{og}{extra_head}<style>{CSS}</style></head><body>"
             f'<header class="top"><div class="wrap"><a class="brand" href="{self.rel(depth, "index.html")}">🤖 {esc(self.title)}</a>{chan}</div></header>'
             f'<main><div class="wrap">{body}</div></main>'
-            f'<footer><div class="wrap">آرشیو خودکار اخبار هوش مصنوعی · منبع هر خبر در صفحهٔ آن آمده است</div></footer>'
+            f'<footer><div class="wrap">{foot_links}<br>آرشیو خودکار اخبار هوش مصنوعی · منبع هر خبر در صفحهٔ آن آمده است</div></footer>'
             "</body></html>"
         )
 
     def card(self, it, depth):
         label = cat_label(it["category"])
-        meta = " · ".join(x for x in [fa_date(it["published_at"]), esc(it["source"]), esc(label)] if x)
+        meta = " · ".join(x for x in [fa_date(it["published_at"]), esc(it["source"]), esc(label), "🔴 اصلاح‌شده" if it["correction"] else ""] if x)
         summ = f"<p>{esc(clip(it['summary'], 180))}</p>" if it["summary"] else ""
         return (f'<div class="card"><h2><a href="{self.rel(depth, "p/" + it["slug"] + ".html")}">{esc(it["title"])}</a></h2>'
                 f'{summ}<div class="meta">{meta}</div></div>')
@@ -258,7 +326,7 @@ class Site:
         return '<div class="chips">' + "".join(out) + "</div>"
 
     # ── صفحه‌ها ──
-    def index(self, items):
+    def index(self, items, tags=None, months=None):
         shown = items[:HOME_COUNT]
         more = ""
         if len(items) > HOME_COUNT:
@@ -266,7 +334,7 @@ class Site:
         listing = "".join(self.card(i, 0) for i in shown) or '<div class="empty">هنوز خبری منتشر نشده است.</div>'
         body = (f"<h1>{esc(self.title)}</h1>"
                 '<input id="q" class="search" type="search" placeholder="جست‌وجو در اخبار… (مثلاً OpenAI یا مدل متن‌باز)" autocomplete="off">'
-                f'{self.chips(items, 0)}<div id="results" hidden></div><div id="list">{listing}{more}</div>'
+                f'{self.chips(items, 0)}{self.topic_chips(tags, 0)}<div id="results" hidden></div><div id="list">{listing}{more}{self.month_chips(months, 0)}</div>'
                 "<script>" + SEARCH_JS + "</script>")
         return self.layout(title=self.title, desc="آرشیو و جست‌وجوی اخبار هوش مصنوعی به زبان فارسی", path="index.html", body=body)
 
@@ -293,6 +361,49 @@ class Site:
                 + f'<div class="pager">{"".join(nav)}</div>')
         return self.layout(title=f"آرشیو اخبار — صفحهٔ {faNum(n)}", desc="آرشیو کامل اخبار هوش مصنوعی", path=f"archive/{n}.html", body=body, depth=1)
 
+    def topic_chips(self, tags, depth):
+        if not tags:
+            return ""
+        top = sorted(tags.items(), key=lambda x: (-len(x[1]), x[0]))[:TAG_HOME]
+        out = "".join(f'<a class="chip" href="{self.rel(depth, "t/" + quote(t) + ".html")}">#{esc(t)} ({faNum(len(v))})</a>' for t, v in top)
+        return f'<div class="chips" aria-label="موضوع‌های پرتکرار">{out}</div>'
+
+    def month_chips(self, months, depth):
+        if not months:
+            return ""
+        out = "".join(f'<a class="chip" href="{self.rel(depth, "m/" + k + ".html")}">{esc(month_label(k))}</a>' for k in list(months)[:24])
+        return f'<h3>آرشیو ماهانه</h3><div class="chips">{out}</div>'
+
+    def topic(self, tag, items):
+        listing = "".join(self.card(i, 1) for i in items[:200])
+        body = f"<h1>#{esc(tag)}</h1><p class=\"meta\">{faNum(len(items))} خبر</p>{listing}"
+        return self.layout(title=f"#{tag}", desc=f"اخبار هوش مصنوعی با موضوع «{tag}»", path=f"t/{quote(tag)}.html", body=body, depth=1)
+
+    def month(self, key, items):
+        lab = month_label(key)
+        rows = "".join(
+            f'<a href="../p/{esc(i["slug"])}.html">{esc(i["title"])} <span class="meta">— {esc(fa_date(i["published_at"]))}</span></a>'
+            for i in items)
+        body = f'<h1>اخبار {esc(lab)}</h1><p class="meta">{faNum(len(items))} خبر</p><div class="mlist">{rows}</div>'
+        return self.layout(title=f"اخبار {lab}", desc=f"فهرست اخبار هوش مصنوعی در {lab}", path=f"m/{key}.html", body=body, depth=1)
+
+    def glossary(self, terms):
+        rows = "".join(
+            f'<div class="card" id="t{n}"><h2>{esc(t["f"])} <span class="meta">{esc(t["e"])}</span></h2>'
+            f'<p>{esc(t["d"])}</p><p class="meta">مثال: {esc(t["x"])}</p></div>' for n, t in enumerate(terms))
+        body = f'<h1>واژه‌نامهٔ هوش مصنوعی</h1><p class="meta">{faNum(len(terms))} اصطلاح، با توضیح ساده. در ربات: /define</p>{rows}'
+        return self.layout(title="واژه‌نامهٔ هوش مصنوعی", desc="معنی ساده اصطلاحات هوش مصنوعی به فارسی", path="glossary.html", body=body)
+
+    def feed(self, items):
+        rows = []
+        for i in items[:FEED_COUNT]:
+            link = self.url(f"p/{i['slug']}.html")
+            rows.append(f"<item><title>{esc(i['title'])}</title><link>{esc(link)}</link><guid isPermaLink=\"true\">{esc(link)}</guid>"
+                        f"<pubDate>{rfc822(i['published_at'])}</pubDate><description>{esc(i['summary'] or i['title'])}</description></item>")
+        return ('<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel>'
+                f"<title>{esc(self.title)}</title><link>{esc(self.url(''))}</link>"
+                "<description>آرشیو اخبار هوش مصنوعی به فارسی</description><language>fa</language>" + "".join(rows) + "</channel></rss>")
+
     def post(self, it, related):
         label = cat_label(it["category"])
         desc = it["summary"] or it["title"]
@@ -305,12 +416,15 @@ class Site:
             actions.append(f'<a class="chip" href="{esc(self.channel.rstrip("/"))}/{it["message_id"]}" rel="noopener">دیدن در کانال</a>')
         tags = ""
         if it["tags"]:
-            tags = '<div class="tags">' + "".join(f"<span>#{esc(t)}</span>" for t in it["tags"]) + "</div>"
+            tags = '<div class="tags">' + "".join(
+                (f'<a href="../t/{quote(t)}.html">#{esc(t)}</a>' if t in self.tag_set else f"<span>#{esc(t)}</span>") for t in it["tags"]) + "</div>"
+        trust_html = f'<div class="trust">{esc(it["trust"])}</div>' if it["trust"] else ""
+        corr_html = f'<div class="corr"><b>🔴 اصلاحیه:</b> {esc(it["correction"])}</div>' if it["correction"] else ""
         rel_html = ""
         if related:
             rel_html = "<h3>خبرهای مرتبط</h3>" + "".join(self.card(r, 1) for r in related)
         body = (f'<article class="post"><h1>{esc(it["title"])}</h1><div class="meta">{meta}</div>'
-                f'<p class="summary">{esc(it["summary"])}</p><p style="display:flex;gap:10px;flex-wrap:wrap">{"".join(actions)}</p>{tags}</article>{rel_html}')
+                f'{trust_html}{corr_html}<p class="summary">{esc(it["summary"])}</p><p style="display:flex;gap:10px;flex-wrap:wrap">{"".join(actions)}</p>{tags}</article>{rel_html}')
         ld = {
             "@context": "https://schema.org", "@type": "NewsArticle", "headline": it["title"], "inLanguage": "fa",
             "description": clip(desc, 200), "datePublished": it["published_at"] or None,
@@ -347,15 +461,21 @@ q.addEventListener('input',function(){if(data){run();return}if(busy)return;busy=
 
 def build(items, out: Path, base_url="", title="اخبار هوش مصنوعی", channel_url=""):
     site = Site(base_url, title, channel_url)
+    tags = tag_groups(items)
+    months = month_groups(items)
+    terms = load_glossary()
+    site.tag_set = set(tags)
+    site.has_glossary = bool(terms)
+    site.has_feed = bool(site.base and items)
     if out.exists():
         shutil.rmtree(out)
-    for d in ("p", "c", "archive"):
+    for d in ("p", "c", "archive", "t", "m"):
         (out / d).mkdir(parents=True)
 
     def write(rel, text):
         (out / rel).write_text(text, encoding="utf-8")
 
-    write("index.html", site.index(items))
+    write("index.html", site.index(items, tags, months))
     write("404.html", site.not_found())
     write(".nojekyll", "")
 
@@ -370,6 +490,15 @@ def build(items, out: Path, base_url="", title="اخبار هوش مصنوعی",
     for n in range(1, pages + 1):
         write(f"archive/{n}.html", site.archive(n, pages, items[(n - 1) * PAGE_SIZE: n * PAGE_SIZE]))
 
+    for t, lst in tags.items():
+        write(f"t/{t}.html", site.topic(t, lst))
+    for k, lst in months.items():
+        write(f"m/{k}.html", site.month(k, lst))
+    if terms:
+        write("glossary.html", site.glossary(terms))
+    if site.has_feed:
+        write("feed.xml", site.feed(items))
+
     for it in items:
         related = [r for r in by_cat.get(it["category"], []) if r["slug"] != it["slug"]][:4]
         write(f"p/{it['slug']}.html", site.post(it, related))
@@ -378,7 +507,9 @@ def build(items, out: Path, base_url="", title="اخبار هوش مصنوعی",
                "d": fa_date(i["published_at"]), "c": cat_label(i["category"])} for i in items[:SEARCH_MAX]]
     write("search.json", json.dumps(search, ensure_ascii=False, separators=(",", ":")))
 
-    urls = ["index.html"] + [f"c/{c}.html" for c in by_cat if cat_label(c)] + [f"archive/{n}.html" for n in range(1, pages + 1)] + [f"p/{i['slug']}.html" for i in items]
+    urls = (["index.html"] + (["glossary.html"] if terms else []) + [f"t/{quote(t)}.html" for t in tags] + [f"m/{k}.html" for k in months]
+            + [f"c/{c}.html" for c in by_cat if cat_label(c)])
+    urls = urls + [f"archive/{n}.html" for n in range(1, pages + 1)] + [f"p/{i['slug']}.html" for i in items]
     if site.base:
         sm = ['<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
         by_slug = {f"p/{i['slug']}.html": i["published_at"] for i in items}

@@ -132,6 +132,52 @@ with tempfile.TemporaryDirectory() as tmp:
     check("search.json سقف دارد", len(json.loads((outm / "search.json").read_text(encoding="utf-8"))) == 100)
     check("sitemap/ صفحهٔ هر خبر بدون سقف", len(list((outm / "p").glob("*.html"))) == 1500)
 
+print("Site 10b (trust, topics, months, feed, glossary):")
+_r = lambda i, d, tags, **kw: {"id": i, "title": f"خبر {i}", "summary": "خلاصه", "source": "S", "link": "https://e.com/" + i, "category": "research", "published_at": d, "tags": tags, **kw}  # noqa: E731
+raw10 = [
+    _r("a", "2026-12-03T10:00:00Z", ["OpenAI", "ایمنی_AI"], trust="✅ تأییدشده · منبع معتبر", correction="عدد درست <b>۵۰</b> است"),
+    _r("b", "2026-12-02T10:00:00Z", ["OpenAI"]),
+    _r("c", "2026-11-20T10:00:00Z", ["OpenAI", "نادر"]),
+    _r("d", "2026-11-19T10:00:00Z", ["ایمنی_AI"]),
+]
+it10 = build.prepare_items(raw10)
+check("prepare_items: trust و correction حفظ می‌شود", next(x for x in it10 if x["slug"] == "a")["trust"].startswith("✅"))
+check("tag_groups: فقط تگ‌های با ≥۳ خبر", set(build.tag_groups(it10)) == {"OpenAI"} and len(build.tag_groups(it10)["OpenAI"]) == 3)
+check("month_groups: دو ماه، جدید اول", list(build.month_groups(it10)) == ["2026-12", "2026-11"])
+check("month_label: ماه شمسی", build.month_label("2026-12") == "آذر ۱۴۰۵")
+check("rfc822", build.rfc822("2026-12-03T10:00:00Z") == "Thu, 03 Dec 2026 10:00:00 +0000")
+terms = build.load_glossary()
+check("load_glossary: بدون import، ۶۰+ اصطلاح", len(terms) >= 60 and {"e", "f", "d", "x"} <= set(terms[0]))
+with tempfile.TemporaryDirectory() as tmp:
+    o = Path(tmp) / "s"
+    build.build(it10, o, "https://u.github.io/repo", "اخبار", "https://t.me/chan")
+    pa = (o / "p" / "a.html").read_text(encoding="utf-8")
+    check("پست: نشان اعتبار", "تأییدشده · منبع معتبر" in pa)
+    check("پست: اصلاحیه با escape", "اصلاحیه:" in pa and "&lt;b&gt;" in pa and "<b>۵۰</b>" not in pa)
+    check("پست: تگِ دارای صفحه لینک می‌شود، تگ نادر نه", 'href="../t/OpenAI.html"' in pa and "ایمنی" in pa and "../t/%D8" not in pa)
+    check("صفحهٔ موضوع", (o / "t" / "OpenAI.html").exists() and not (o / "t" / "نادر.html").exists() and "خبر c" in (o / "t" / "OpenAI.html").read_text(encoding="utf-8"))
+    check("صفحهٔ ماهانه", "آذر ۱۴۰۵" in (o / "m" / "2026-12.html").read_text(encoding="utf-8") and (o / "m" / "2026-11.html").exists())
+    ix = (o / "index.html").read_text(encoding="utf-8")
+    check("صفحهٔ اصلی: موضوع‌ها، ماه‌ها، لینک RSS و واژه‌نامه", "t/OpenAI.html" in ix and "m/2026-12.html" in ix and "feed.xml" in ix and "glossary.html" in ix)
+    check("کارت: برچسب اصلاح‌شده", "🔴 اصلاح‌شده" in ix)
+    fd = (o / "feed.xml").read_text(encoding="utf-8")
+    check("feed.xml: معتبر و با لینک کامل", fd.startswith("<?xml") and fd.count("<item>") == 4 and "https://u.github.io/repo/p/a.html" in fd)
+    check("glossary.html", (o / "glossary.html").exists() and "واژه‌نامهٔ هوش مصنوعی" in (o / "glossary.html").read_text(encoding="utf-8"))
+    sm = (o / "sitemap.xml").read_text(encoding="utf-8")
+    check("sitemap: موضوع، ماه و واژه‌نامه", "t/OpenAI.html" in sm and "m/2026-12.html" in sm and "glossary.html" in sm)
+    import xml.dom.minidom as _md
+    _md.parseString(fd); _md.parseString(sm)
+    check("feed و sitemap XML معتبرند", True)
+with tempfile.TemporaryDirectory() as tmp:
+    o = Path(tmp) / "nb"
+    build.build(it10, o)
+    check("بدون base: feed ساخته نمی‌شود", not (o / "feed.xml").exists() and "feed.xml" not in (o / "index.html").read_text(encoding="utf-8"))
+import archive_sync as _as  # noqa: E402
+_c = _as.clean({"id": "z", "title": "t", "published_at": "2026-12-01T00:00:00Z", "trust": "✅ تأییدشده · منبع معتبر", "correction": "اصلاح"})
+check("آرشیو: trust/correction ذخیره می‌شود", _c["trust"].startswith("✅") and _c["correction"] == "اصلاح")
+_f = _as.from_published({"id": "q", "title_fa": "ت", "published": True, "published_at": "2026-12-01T00:00:00Z", "source": "S", "confidence": "likely", "correction": {"text": "اصلاح"}})
+check("بکاپ: نشان اعتبار و اصلاحیه از ردیف خام", "احتمالی" in _f["trust"] and _f["correction"] == "اصلاح")
+
 print("Fetch:")
 os.environ.pop("SITE_API_URL", None)
 check("بدون SITE_API_URL کد خروج ۲", build.main() == 2)
