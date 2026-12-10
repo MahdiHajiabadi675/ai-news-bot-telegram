@@ -30,6 +30,7 @@ from pathlib import Path
 
 PAGE_SIZE = 50
 HOME_COUNT = 40
+SEARCH_MAX = 2000   # جست‌وجوی سمت کلاینت فقط روی تازه‌ترین‌ها؛ قدیمی‌تر از طریق صفحه‌های آرشیو
 
 CATEGORY_LABELS = {
     "model_release": "انتشار مدل جدید",
@@ -168,6 +169,18 @@ def prepare_items(raw_items):
     return items
 
 
+def merge_sources(archived, live):
+    """آرشیو + ۳۰۰ خبر زندهٔ API؛ نسخهٔ زنده (مثلاً اصلاح‌شده) روی آرشیو می‌نشیند."""
+    merged = {}
+    for it in list(archived or []) + list(live or []):
+        if not isinstance(it, dict):
+            continue
+        base = re.sub(r"[^A-Za-z0-9_-]", "", str(it.get("id") or ""))[:40]
+        key = base or hashlib.sha1((str(it.get("link") or "") + str(it.get("title") or "")).encode("utf-8")).hexdigest()[:12]
+        merged[key] = it
+    return list(merged.values())
+
+
 # ───────────────────────── قالب ─────────────────────────
 
 CSS = """
@@ -267,6 +280,13 @@ class Site:
         nav = []
         if n > 1:
             nav.append(f'<a class="btn" href="{n - 1}.html">صفحهٔ قبل</a>')
+        nums = sorted({1, total_pages, *range(max(1, n - 2), min(total_pages, n + 2) + 1)})
+        prev = 0
+        for k in nums:
+            if k - prev > 1:
+                nav.append('<span class="chip">…</span>')
+            nav.append(f'<a class="chip{" on" if k == n else ""}" href="{k}.html">{faNum(k)}</a>')
+            prev = k
         if n < total_pages:
             nav.append(f'<a class="btn" href="{n + 1}.html">صفحهٔ بعد</a>')
         body = (f"<h1>آرشیو اخبار — صفحهٔ {faNum(n)}</h1>" + "".join(self.card(i, 1) for i in page_items)
@@ -355,7 +375,7 @@ def build(items, out: Path, base_url="", title="اخبار هوش مصنوعی",
         write(f"p/{it['slug']}.html", site.post(it, related))
 
     search = [{"s": i["slug"], "h": i["title"], "t": norm_search(i["title"]), "q": norm_search(" ".join([i["summary"], i["source"], " ".join(i["tags"]), cat_label(i["category"])])),
-               "d": fa_date(i["published_at"]), "c": cat_label(i["category"])} for i in items]
+               "d": fa_date(i["published_at"]), "c": cat_label(i["category"])} for i in items[:SEARCH_MAX]]
     write("search.json", json.dumps(search, ensure_ascii=False, separators=(",", ":")))
 
     urls = ["index.html"] + [f"c/{c}.html" for c in by_cat if cat_label(c)] + [f"archive/{n}.html" for n in range(1, pages + 1)] + [f"p/{i['slug']}.html" for i in items]
@@ -378,8 +398,20 @@ def main():
     if not api:
         print("SITE_API_URL تنظیم نشده (آدرس Worker). در GitHub: Settings → Variables → Actions.", file=sys.stderr)
         return 2
-    data = fetch_news(api)
-    items = prepare_items(data.get("items"))
+    archive_raw = []
+    try:
+        import archive_sync
+        archive_raw = archive_sync.load_all(Path(os.environ["SITE_ARCHIVE_DIR"]) if os.environ.get("SITE_ARCHIVE_DIR") else archive_sync.DATA_DIR)
+    except Exception as e:  # noqa: BLE001
+        print(f"[SITE] archive not loaded: {type(e).__name__}", file=sys.stderr)
+    try:
+        data = fetch_news(api)
+    except RuntimeError as e:
+        if not archive_raw:
+            raise
+        print(f"[SITE] هشدار: API در دسترس نیست؛ فقط از آرشیو ساخته می‌شود ({e})", file=sys.stderr)
+        data = {}
+    items = prepare_items(merge_sources(archive_raw, data.get("items")))
     base = os.environ.get("SITE_BASE_URL", "").strip()
     if not base and os.environ.get("GITHUB_REPOSITORY"):
         owner, repo = os.environ["GITHUB_REPOSITORY"].split("/", 1)

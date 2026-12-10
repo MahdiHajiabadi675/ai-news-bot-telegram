@@ -86,6 +86,52 @@ with tempfile.TemporaryDirectory() as tmp:
     build.build([], out)
     check("بدون خبر: صفحهٔ اصلی پیام می‌دهد و خطا نمی‌دهد", "هنوز خبری منتشر نشده" in (out / "index.html").read_text(encoding="utf-8"))
 
+print("Permanent archive:")
+import archive_sync  # noqa: E402
+_mk = lambda i, d, **kw: {"id": i, "title": f"خبر {i}", "summary": "s", "source": "S", "link": "https://e.com/" + i, "category": "research", "published_at": d, "tags": ["AI"], "message_id": 5, **kw}  # noqa: E731
+with tempfile.TemporaryDirectory() as tmp:
+    dd = Path(tmp) / "data"
+    ch = archive_sync.merge([_mk("a", "2026-11-30T10:00:00Z"), _mk("b", "2026-12-01T10:00:00Z"), {"title": "", "published_at": "2026-12-01T10:00:00Z"}, {"id": "z", "title": "بدون تاریخ"}, "junk"], dd)
+    check("آرشیو: فایل ماهانه ساخته می‌شود", sorted(ch) == ["2026-11.json", "2026-12.json"] and (dd / "2026-12.json").exists())
+    check("آرشیو: بدون‌عنوان/بدون‌تاریخ/غیر dict وارد نمی‌شود", len(archive_sync.load_all(dd)) == 2)
+    check("آرشیو: اجرای دوباره بدون تغییر چیزی نمی‌نویسد", archive_sync.merge([_mk("a", "2026-11-30T10:00:00Z")], dd) == [])
+    ch = archive_sync.merge([_mk("a", "2026-11-30T10:00:00Z", title="عنوان اصلاح‌شده"), _mk("c", "2026-12-02T10:00:00Z")], dd)
+    allx = {x["id"]: x for x in archive_sync.load_all(dd)}
+    check("آرشیو: نسخهٔ تازه جایگزین می‌شود و خبر قدیمی می‌ماند", allx["a"]["title"] == "عنوان اصلاح‌شده" and {"a", "b", "c"} == set(allx))
+    check("آرشیو: خروجی مرتب جدید به قدیم", [x["id"] for x in archive_sync.load_month(dd / "2026-12.json")] == ["c", "b"])
+    (dd / "notes.json").write_text("[]", encoding="utf-8")
+    (dd / "2026-13x.json").write_text("[]", encoding="utf-8")
+    check("آرشیو: فقط فایل‌های YYYY-MM خوانده می‌شوند", len(archive_sync.load_all(dd)) == 3)
+    (dd / "2026-10.json").write_text("{خراب", encoding="utf-8")
+    check("آرشیو: فایل خراب بقیه را نمی‌شکند", len(archive_sync.load_all(dd)) == 3)
+    bk = Path(tmp) / "backup.json"
+    bk.write_text(json.dumps({"format": "ai-news-bot-kv", "version": 1, "keys": {"published": [
+        {"id": "old1", "title_fa": "قدیمی", "summary_fa": "خ", "source": "S", "link": "https://e.com/o", "published": True, "published_at": "2026-05-01T08:00:00Z", "hashtags": ["AI"], "message_id": 9},
+        {"id": "old2", "title_fa": "حذف‌شده", "published": True, "deleted": True, "published_at": "2026-05-02T08:00:00Z"},
+        {"id": "old3", "title_fa": "منتشرنشده", "published": False, "published_at": "2026-05-03T08:00:00Z"}]}}), encoding="utf-8")
+    items_bk = [x for x in (archive_sync.from_published(p) for p in json.loads(bk.read_text())["keys"]["published"]) if x]
+    check("بکاپ: فقط خبرهای منتشرشدهٔ حذف‌نشده", [x["id"] for x in items_bk] == ["old1"] and items_bk[0]["title"] == "قدیمی" and items_bk[0]["tags"] == ["AI"])
+    # ادغام آرشیو + زنده و ساخت سایت
+    live = [_mk("c", "2026-12-02T10:00:00Z", title="نسخهٔ زنده"), _mk("d", "2026-12-03T10:00:00Z")]
+    merged = build.merge_sources(archive_sync.load_all(dd), live)
+    check("ادغام: ۴ خبر یکتا و نسخهٔ زنده برنده", len(merged) == 4 and next(x for x in merged if x["id"] == "c")["title"] == "نسخهٔ زنده")
+    out2 = Path(tmp) / "site"
+    n2 = build.build(build.prepare_items(merged), out2, "https://u.github.io/repo")
+    check("سایت از آرشیو بیش از ۳۰۰ سقف API هم می‌سازد", n2 == 4 and (out2 / "p" / "a.html").exists())
+many = [_mk(f"m{k}", f"2026-{(k % 12) + 1:02d}-{(k % 27) + 1:02d}T10:00:00Z") for k in range(1500)]
+with tempfile.TemporaryDirectory() as tmp:
+    outm = Path(tmp) / "big"
+    _old_cap, build.SEARCH_MAX = build.SEARCH_MAX, 100
+    try:
+        build.build(build.prepare_items(many), outm)
+    finally:
+        build.SEARCH_MAX = _old_cap
+    check("۱۵۰۰ خبر: ۳۰ صفحهٔ آرشیو", (outm / "archive" / "30.html").exists() and not (outm / "archive" / "31.html").exists())
+    pg = (outm / "archive" / "15.html").read_text(encoding="utf-8")
+    check("صفحه‌بندی پنجره‌ای: اول/آخر/اطراف و سه‌نقطه", 'href="1.html"' in pg and 'href="30.html"' in pg and 'href="16.html"' in pg and "…" in pg and 'href="8.html"' not in pg)
+    check("search.json سقف دارد", len(json.loads((outm / "search.json").read_text(encoding="utf-8"))) == 100)
+    check("sitemap/ صفحهٔ هر خبر بدون سقف", len(list((outm / "p").glob("*.html"))) == 1500)
+
 print("Fetch:")
 os.environ.pop("SITE_API_URL", None)
 check("بدون SITE_API_URL کد خروج ۲", build.main() == 2)
