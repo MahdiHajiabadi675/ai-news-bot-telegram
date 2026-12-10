@@ -289,12 +289,13 @@ check('/start: طول کپشن مجاز (زیر ۱۰۲۴)', startMsg.caption.len
 {
   // قاعدهٔ پروژه: هر دستور منو هم دکمه دارد و هم در لیست متن /start آمده است
   const btns = startMsg.reply_markup.inline_keyboard.flat().map(b => b.callback_data);
-  for (const c of ['status', 'pending', 'sources', 'feeds', 'runs', 'dashboard', 'ask', 'quizboard', 'promo', 'stats', 'top', 'weekly', 'tips', 'backup', 'clear', 'cards', 'alerts', 'word']) {
+  for (const c of ['status', 'pending', 'sources', 'feeds', 'runs', 'dashboard', 'ask', 'quizboard', 'promo', 'stats', 'top', 'weekly', 'tips', 'backup', 'clear', 'cards', 'alerts', 'word', 'pweek', 'prompt']) {
     check(`/start: دکمهٔ ${c}`, btns.includes('cmd:' + c));
   }
   check('/start: /dashboard در لیست متن', startMsg.caption.includes('/dashboard'));
   check('/start: /alerts در لیست متن', startMsg.caption.includes('/alerts'));
   check('/start: /word و /define در لیست متن', startMsg.caption.includes('/word') && startMsg.caption.includes('/define'));
+  check('/start: /pweek و /prompt در لیست متن', startMsg.caption.includes('/pweek') && startMsg.caption.includes('/prompt'));
 }
 check('/start: همهٔ دکمه‌های منو',
   ['cmd:status', 'cmd:pending', 'cmd:sources', 'cmd:feeds', 'cmd:stats', 'cmd:runs', 'cmd:clear', 'auto_on', 'auto_off']
@@ -1422,6 +1423,77 @@ console.log('Glossary (/define, /word):');
   check('دکمهٔ /start برای کلمهٔ روز', txt().includes('کلمهٔ روز'));
   await send(dm('/word off', 777));
   check('غیرادمین نمی‌تواند /word را عوض کند', get('state').word_enabled === true);
+}
+
+// ───────── /prompt: کتابخانهٔ پرامپت ─────────
+console.log('Prompt library (/prompt, /pweek):');
+{
+  const U = 557;
+  const dm = (text, id = U) => ({ message: { text, chat: { id, type: 'private' }, from: { id, first_name: 'u' } } });
+  const pcb = (data, id = U) => ({ callback_query: { id: 'pc1', data, from: { id }, message: { message_id: 77, chat: { id, type: 'private' } } } });
+  const txt = () => last('sendMessage').body.text;
+  const btns = () => (last('sendMessage').body.reply_markup?.inline_keyboard || []).flat();
+  set('state', { paused: false, auto_publish_enabled: true });
+  store.delete('prompts'); store.delete('prompt_votes');
+  await send(dm('/prompt'));
+  check('/prompt بدون بانک: پیام آماده‌نبودن', txt().includes('هنوز آماده نیست'));
+  set('prompts', {
+    cats: [{ k: 'write', t: '✍️ نوشتن' }, { k: 'code', t: '💻 کد' }],
+    items: [
+      { i: 'p01', c: 'write', t: 'بازنویسی رسمی', x: 'متن را رسمی کن\n[متن] <b>', u: 'نکتهٔ یک' },
+      { i: 'p02', c: 'write', t: 'خلاصه‌ساز', x: 'خلاصه کن [متن]', u: 'نکتهٔ دو' },
+      { i: 'p03', c: 'code', t: 'پیدا کردن باگ', x: 'این کد باگ دارد [کد]', u: 'نکتهٔ سه' },
+    ],
+  });
+  await send(dm('/prompt'));
+  check('/prompt: منوی دسته‌ها', txt().includes('۳ پرامپت') && btns().map(b => b.callback_data).join() === 'pr:c:write,pr:c:code');
+  await send(pcb('pr:c:write'));
+  check('دسته: فقط پرامپت‌های همان دسته', btns().map(b => b.callback_data).filter(d => d.startsWith('pr:g:')).join() === 'pr:g:p01,pr:g:p02');
+  await send(pcb('pr:c:zzz'));
+  check('دستهٔ نامعتبر: پیامی نمی‌رود', !last('sendMessage'));
+  await send(pcb('pr:g:p01'));
+  check('کارت پرامپت: متن در pre و escape شده + نکته', txt().includes('<pre>') && txt().includes('&lt;b&gt;') && !txt().includes('[متن] <b>') && txt().includes('نکتهٔ یک'));
+  check('کارت پرامپت: دکمهٔ رأی', btns().some(b => b.callback_data === 'pr:v:p01'));
+  await send(pcb('pr:g:p99'));
+  check('پرامپت ناموجود: پیام نمی‌رود', !last('sendMessage'));
+  await send(pcb('pr:v:p01'));
+  check('رأی: ثبت و شمارش', get('prompt_votes').votes.p01 === 1 && get('prompt_votes').voters.p01.includes(U));
+  check('رأی: دکمه به‌روز می‌شود', last('editMessageReplyMarkup')?.body.reply_markup.inline_keyboard[0][0].text.includes('۱'));
+  await send(pcb('pr:v:p01'));
+  check('رأی تکراری شمرده نمی‌شود', get('prompt_votes').votes.p01 === 1);
+  await send(pcb('pr:v:p01', 900));
+  check('رأی نفر دوم', get('prompt_votes').votes.p01 === 2);
+  await send(pcb('pr:v:p02', 900));
+  await send(dm('/prompt top'));
+  check('/prompt top: به ترتیب رأی', btns().map(b => b.callback_data).filter(d => d.startsWith('pr:g:')).join() === 'pr:g:p01,pr:g:p02');
+  await send(dm('/prompt باگ'));
+  check('/prompt کلمه: جست‌وجو', btns().some(b => b.callback_data === 'pr:g:p03') && !btns().some(b => b.callback_data === 'pr:g:p01'));
+  await send(dm('/prompt بازنویسی متن'));
+  check('/prompt چندکلمه‌ای: همهٔ کلمه‌ها باید باشند', btns().some(b => b.callback_data === 'pr:g:p01'));
+  await send(dm('/prompt zzzz'));
+  check('/prompt بدون نتیجه', txt().includes('پیدا نشد'));
+  // سقف روزانه
+  env.PROMPT_MAX_VOTES_PER_DAY = '10';
+  const stv = get('prompt_votes'); stv.day.n = 10; set('prompt_votes', stv);
+  await send(pcb('pr:v:p03', 901));
+  check('سقف رأی روزانه', !get('prompt_votes').votes.p03);
+  delete env.PROMPT_MAX_VOTES_PER_DAY;
+  // ادمین
+  set('prompt_state', { count: 2, posted: ['p01'], last_at: new Date().toISOString() });
+  await send(msg('/pweek'));
+  check('/pweek: وضعیت', txt().includes('پرامپت هفته') && txt().includes('پرامپت‌ها: ۳') && txt().includes('در دور جاری: ۱'));
+  await send(msg('/pweek off'));
+  check('/pweek off', get('state').prompt_enabled === false);
+  await send(msg('/pweek now'));
+  check('/pweek now', get('state').prompt_force === true);
+  await send(msg('/pweek on'));
+  check('/pweek on', get('state').prompt_enabled === true);
+  await send(cb('cmd:pweek'));
+  check('دکمهٔ /start پرامپت هفته', txt().includes('پرامپت هفته'));
+  await send(cb('cmd:prompt'));
+  check('دکمهٔ /start کتابخانهٔ پرامپت', txt().includes('کتابخانهٔ پرامپت'));
+  await send(dm('/pweek off', 777));
+  check('غیرادمین نمی‌تواند /pweek را عوض کند', get('state').prompt_enabled === true);
 }
 
 console.log(`\n${passed} تست Worker با موفقیت گذشت ✅`);

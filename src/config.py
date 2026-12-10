@@ -256,6 +256,11 @@ CARD_BRAND = (os.getenv("CARD_BRAND", "اخبار هوش مصنوعی") or "").s
 WORD_ENABLED = os.getenv("WORD_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
 WORD_HOUR = _int_env("WORD_HOUR", 10)   # ساعت به وقت ایران
 
+# 📝 کتابخانهٔ پرامپت + «پرامپت هفته» (src/prompts.py)
+PROMPT_ENABLED = os.getenv("PROMPT_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
+PROMPT_DAY = _int_env("PROMPT_DAY", 4)     # جمعه (دوشنبه=۰)
+PROMPT_HOUR = _int_env("PROMPT_HOUR", 15)  # ساعت به وقت ایران
+
 # 🔔 هشدار موضوعی (/follow): پیام خصوصی به کسانی که یک کلمه را دنبال کرده‌اند (src/follow.py)
 FOLLOW_ENABLED = os.getenv("FOLLOW_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
 FOLLOW_MAX_DM_PER_DAY = max(1, _int_env("FOLLOW_MAX_DM_PER_DAY", 5))     # سقف پیام برای هر نفر در روز

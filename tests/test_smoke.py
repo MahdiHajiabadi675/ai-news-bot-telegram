@@ -2773,4 +2773,37 @@ check("glossary.sync: اولین بار می‌نویسد", _gl.sync() is True a
 check("glossary.sync: بدون تغییر نمی‌نویسد", _gl.sync() is False)
 _gl.cloudflare_kv.get, _gl.cloudflare_kv.put, _gl.send_message, _gl.CHANNEL_ID, _gl.DRY_RUN = _gorig
 
+# ── فاز ۱۲: کتابخانهٔ پرامپت ──
+from src import prompts as _pr  # noqa: E402
+check("prompts: بانک بزرگ، عنوان یکتا", len(_pr.PROMPTS) >= 36 and len({p[1] for p in _pr.PROMPTS}) == len(_pr.PROMPTS))
+check("prompts: دسته‌ها معتبر و همه دسته‌ها پر", {p[0] for p in _pr.PROMPTS} == {k for k, _ in _pr.CATEGORIES})
+check("prompts: متن و نکته پر و هر پرامپت کروشه/یا دستور دارد", all(len(p[2]) > 40 and len(p[3]) > 10 for p in _pr.PROMPTS))
+check("prompts: همه با ✅ جا شدن در پست کانال (<۱۰۰۰)", all(len(_pr.format_post(i)) < 1000 for i in range(len(_pr.PROMPTS))))
+check("prompts: شناسه‌ها p01.. و ترتیب‌دار", [x["i"] for x in _pr.items_for_worker()][:3] == ["p01", "p02", "p03"])
+check("prompts.format_post: pre، escape و رأی", "<pre>" in _pr.format_post(0, 5) and "5 رأی" in _pr.format_post(0, 5) and "رأی" not in _pr.format_post(0, 0).split("پرامپت‌های بیشتر")[0].split("💡")[1])
+check("prompts.pick: پررأی‌ترین منتشرنشده", _pr.pick([], {"p05": 3, "p02": 1}) == 4)
+check("prompts.pick: منتشرشده‌ها کنار می‌روند", _pr.pick(["p05"], {"p05": 3, "p02": 1}) == 1)
+check("prompts.pick: تساوی → کوچک‌ترین شماره", _pr.pick([], {}) == 0 and _pr.pick(["p01"], {}) == 1)
+check("prompts.pick: دور تمام شد → دور تازه", _pr.pick([f"p{i + 1:02d}" for i in range(len(_pr.PROMPTS))], {"p07": 2}) == 6)
+check("prompts.is_due: جمعه ۱۵ ایران (۱۱:۳۰ UTC)", _pr.is_due({}, _dt(2026, 12, 11, 11, 40)) and not _pr.is_due({}, _dt(2026, 12, 10, 11, 40)))
+check("prompts.is_due: فاصلهٔ ۵ روز", not _pr.is_due({"last_at": "2026-12-08T00:00:00Z"}, _dt(2026, 12, 11, 11, 40)) and _pr.is_due({"last_at": "2026-12-01T00:00:00Z"}, _dt(2026, 12, 11, 11, 40)))
+_pkv, _psent = {"prompt_votes": {"votes": {"p03": 9}}}, []
+_porig = (_pr.cloudflare_kv.get, _pr.cloudflare_kv.put, _pr.send_message, _pr.CHANNEL_ID, _pr.DRY_RUN, _pr._markup)
+_pr.cloudflare_kv.get = lambda k, d=None: _pkv.get(k, d)
+_pr.cloudflare_kv.put = lambda k, v: (_pkv.__setitem__(k, v) or True)
+_pr.send_message = lambda c, t, **kw: (_psent.append(t) or {"ok": True})
+_pr.CHANNEL_ID, _pr.DRY_RUN, _pr._markup = "@chan", False, (lambda: None)
+_pst = {}
+_pr.maybe_post(_pst, now=_dt(2026, 12, 11, 11, 40))
+check("prompts.maybe_post: پررأی‌ترین ارسال می‌شود و ثبت می‌شود", len(_psent) == 1 and _pkv["prompt_state"]["posted"] == ["p03"] and "👍 9" in _psent[0])
+_pr.maybe_post(_pst, now=_dt(2026, 12, 11, 11, 50))
+check("prompts.maybe_post: بازهٔ ۵ روز", len(_psent) == 1)
+_pr.maybe_post({"prompt_enabled": False}, now=_dt(2026, 12, 18, 11, 40))
+check("prompts.maybe_post: با کلید خاموش نمی‌فرستد", len(_psent) == 1)
+_pf = {"prompt_force": True}
+_pr.maybe_post(_pf, now=_dt(2026, 12, 12, 3, 0))
+check("prompts.maybe_post: force خارج از ساعت + دور بعد", len(_psent) == 2 and _pf["prompt_force"] is False and _pkv["prompt_state"]["posted"][-1] != "p03")
+check("prompts.sync: اولین بار می‌نویسد و بدون تغییر نه", _pr.sync() is True and len(_pkv["prompts"]["items"]) == len(_pr.PROMPTS) and _pr.sync() is False)
+_pr.cloudflare_kv.get, _pr.cloudflare_kv.put, _pr.send_message, _pr.CHANNEL_ID, _pr.DRY_RUN, _pr._markup = _porig
+
 print(f"\n{_passed} تست با موفقیت گذشت ✅")

@@ -264,6 +264,10 @@ async function handleCallback(cb, env, BASE, CHANNEL_ID, ADMIN_ID) {
     await handleTopicVote(cb, env, BASE);
     return;
   }
+  if (String(cb.data || '').startsWith('pr:')) {
+    await handlePromptCallback(cb, env, BASE);
+    return;
+  }
   if (Number(cb.from?.id) !== ADMIN_ID) {
     await answerCallback(BASE, cb.id, '⛔️ دسترسی ندارید', true);
     return;
@@ -275,7 +279,7 @@ async function handleCallback(cb, env, BASE, CHANNEL_ID, ADMIN_ID) {
   const itemHash = parts[1] || '';
 
   // دکمه‌های منوی /start → همان دستورها را اجرا می‌کنند
-  const menuCommands = ['status', 'pending', 'sources', 'feeds', 'runs', 'stats', 'clear', 'auto', 'top', 'weekly', 'backup', 'tips', 'dashboard', 'ask', 'quizboard', 'promo', 'learn', 'correct', 'cards', 'alerts', 'word'];
+  const menuCommands = ['status', 'pending', 'sources', 'feeds', 'runs', 'stats', 'clear', 'auto', 'top', 'weekly', 'backup', 'tips', 'dashboard', 'ask', 'quizboard', 'promo', 'learn', 'correct', 'cards', 'alerts', 'word', 'pweek', 'prompt'];
   if (action === 'cmd' && menuCommands.includes(itemHash)) {
     await answerCallback(BASE, cbId);
     await handleMessage({ text: '/' + itemHash, chat: { id: ADMIN_ID } }, env, BASE, CHANNEL_ID, ADMIN_ID);
@@ -1188,6 +1192,129 @@ async function handleDefine(text, env, BASE, chatId) {
   }
 }
 
+// ───────────── 📝 کتابخانهٔ پرامپت (/prompt) ─────────────
+// KV `prompts` را src/prompts.py می‌نویسد: { cats:[{k,t}], items:[{i,c,t,x,u}] }
+// KV `prompt_votes` (این‌جا): { votes:{id:n}, voters:{id:[uid...]}, day:{d,n} } — هر نفر برای هر پرامپت یک رأی.
+function normLoose(raw) {
+  return String(raw || '').toLowerCase()
+    .replace(/[‌‎‏]/g, ' ').replace(/ي/g, 'ی').replace(/ك/g, 'ک')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+}
+
+async function loadPromptLib(env) {
+  const d = await getJSON(env, 'prompts', null);
+  return d && Array.isArray(d.items) && d.items.length && Array.isArray(d.cats) ? d : null;
+}
+
+function promptRows(buttons, per = 2) {
+  const rows = [];
+  for (let i = 0; i < buttons.length; i += per) rows.push(buttons.slice(i, i + per));
+  return rows;
+}
+
+function promptCard(it, lib, n) {
+  const cat = (lib.cats.find(c => c.k === it.c) || {}).t || '';
+  return `📝 <b>${escapeHtml(it.t)}</b>\n<i>${escapeHtml(cat)}</i>\n\n<pre>${escapeHtml(it.x)}</pre>\n\n💡 ${escapeHtml(it.u)}\n\n` +
+    'جای هر [کروشه] را با اطلاعات خودت عوض کن. برای کپی، روی متن بزن و نگه دار.';
+}
+
+function promptVoteKeyboard(id, n) {
+  return { inline_keyboard: [[{ text: `👍 مفید بود${n > 0 ? ` (${faNum(n)})` : ''}`, callback_data: `pr:v:${id}` }],
+    [{ text: '📚 دسته‌ها', callback_data: 'pr:m' }]] };
+}
+
+async function sendPromptMenu(env, BASE, chatId, lib) {
+  await sendMessage(BASE, chatId,
+    `📝 <b>کتابخانهٔ پرامپت (${faNum(lib.items.length)} پرامپت آماده)</b>\nیک دسته را انتخاب کن، یا بنویس <code>/prompt کلمه</code> برای جست‌وجو و <code>/prompt top</code> برای پررأی‌ترین‌ها.`,
+    { inline_keyboard: promptRows(lib.cats.map(c => ({ text: c.t, callback_data: `pr:c:${c.k}` }))) });
+}
+
+function promptListMarkup(items) {
+  return { inline_keyboard: [...items.map(it => [{ text: it.t, callback_data: `pr:g:${it.i}` }]), [{ text: '📚 دسته‌ها', callback_data: 'pr:m' }]] };
+}
+
+async function handlePrompt(text, env, BASE, chatId) {
+  const lib = await loadPromptLib(env);
+  if (!lib) {
+    await sendMessage(BASE, chatId, 'کتابخانهٔ پرامپت هنوز آماده نیست؛ بعد از اجرای بعدی ربات فعال می‌شود.');
+    return;
+  }
+  const arg = text.replace(/^\/prompt(@\w+)?\s*/i, '').trim();
+  if (!arg) { await sendPromptMenu(env, BASE, chatId, lib); return; }
+  if (/^(top|برترین|پررأی)$/i.test(arg)) {
+    const v = await getJSON(env, 'prompt_votes', {});
+    const votes = (v && v.votes) || {};
+    const top = lib.items.filter(it => Number(votes[it.i]) > 0)
+      .sort((a, b) => Number(votes[b.i]) - Number(votes[a.i])).slice(0, 5);
+    if (!top.length) { await sendMessage(BASE, chatId, 'هنوز رأیی ثبت نشده. اول یک پرامپت را امتحان کن و اگر مفید بود 👍 بزن: <code>/prompt</code>'); return; }
+    await sendMessage(BASE, chatId, '🏆 <b>پررأی‌ترین پرامپت‌ها</b>', promptListMarkup(top));
+    return;
+  }
+  const words = normLoose(arg).split(' ').filter(w => w.length > 1 || /\d/.test(w)).slice(0, 5);
+  const hits = words.length
+    ? lib.items.filter(it => { const hay = normLoose(it.t + ' ' + it.x); return words.every(w => hay.includes(w)); }).slice(0, 8)
+    : [];
+  if (!hits.length) {
+    await sendMessage(BASE, chatId, 'پرامپتی با این کلمه پیدا نشد. دسته‌ها را ببین: <code>/prompt</code>');
+    return;
+  }
+  await sendMessage(BASE, chatId, `🔎 ${faNum(hits.length)} پرامپت پیدا شد:`, promptListMarkup(hits));
+}
+
+async function handlePromptCallback(cb, env, BASE, now = Date.now()) {
+  const parts = String(cb.data || '').split(':');
+  const kind = parts[1];
+  const chatId = cb.message && cb.message.chat && cb.message.chat.id;
+  const lib = await loadPromptLib(env);
+  if (!lib || !chatId) { await answerCallback(BASE, cb.id, 'کتابخانه آماده نیست.', true); return; }
+  if (kind === 'm') {
+    await answerCallback(BASE, cb.id);
+    await sendPromptMenu(env, BASE, chatId, lib);
+    return;
+  }
+  if (kind === 'c') {
+    const cat = lib.cats.find(c => c.k === parts[2]);
+    if (!cat) { await answerCallback(BASE, cb.id, 'دستهٔ نامعتبر.', true); return; }
+    await answerCallback(BASE, cb.id);
+    await sendMessage(BASE, chatId, `<b>${escapeHtml(cat.t)}</b>\nیکی را انتخاب کن:`, promptListMarkup(lib.items.filter(it => it.c === cat.k)));
+    return;
+  }
+  const it = lib.items.find(x => x.i === parts[2]);
+  if (!it) { await answerCallback(BASE, cb.id, 'پرامپت پیدا نشد.', true); return; }
+  if (kind === 'g') {
+    const v = await getJSON(env, 'prompt_votes', {});
+    const n = Number(((v && v.votes) || {})[it.i]) || 0;
+    await answerCallback(BASE, cb.id);
+    await sendMessage(BASE, chatId, promptCard(it, lib, n), promptVoteKeyboard(it.i, n));
+    return;
+  }
+  if (kind === 'v') {
+    const uid = cb.from && cb.from.id;
+    if (!uid) { await answerCallback(BASE, cb.id, 'خطا.', true); return; }
+    const st = (await getJSON(env, 'prompt_votes', {})) || {};
+    if (!st.votes || typeof st.votes !== 'object') st.votes = {};
+    if (!st.voters || typeof st.voters !== 'object') st.voters = {};
+    const list = Array.isArray(st.voters[it.i]) ? st.voters[it.i] : [];
+    if (list.includes(uid)) { await answerCallback(BASE, cb.id, 'رأی تو قبلاً ثبت شده ✅'); return; }
+    const day = learnToday(now, env);
+    if (!st.day || st.day.d !== day) st.day = { d: day, n: 0 };
+    const cap = Math.max(10, Number(env.PROMPT_MAX_VOTES_PER_DAY) || 150);
+    if (st.day.n >= cap) { await answerCallback(BASE, cb.id, 'ظرفیت رأی امروز پر شده؛ فردا دوباره امتحان کن.', true); return; }
+    list.push(uid);
+    st.voters[it.i] = list.slice(-300);   // سقف حافظه برای هر پرامپت
+    st.votes[it.i] = (Number(st.votes[it.i]) || 0) + 1;
+    st.day.n++;
+    await saveJSON(env, 'prompt_votes', st);
+    await answerCallback(BASE, cb.id, '👍 ممنون! رأی ثبت شد');
+    const m = cb.message;
+    if (m && m.message_id) {
+      try {
+        await telegramCall(BASE, 'editMessageReplyMarkup', { chat_id: m.chat.id, message_id: m.message_id, reply_markup: promptVoteKeyboard(it.i, st.votes[it.i]) });
+      } catch (e) { /* رأی ثبت شده است */ }
+    }
+  }
+}
+
 // ───────────── 🔔 دنبال‌کردن موضوع (/follow) ─────────────
 // KV `follows`: { u: { [chatId]: { t: [عبارت...], at, d, n } }, w: { d, n } }
 // d/n = روز و تعداد پیام‌های ارسال‌شدهٔ امروز (pipeline پایتون می‌نویسد)؛ w = سقف نوشتن روزانهٔ دستورها.
@@ -1310,6 +1437,7 @@ async function handlePublicMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
       '• <code>/learn</code> — مسیر یادگیری ۳۰روزه (هر روز یک درس)\n' +
       '• <code>/follow کلمه</code> — هشدار خصوصی برای یک موضوع (مثلاً openai)\n' +
       '• <code>/define اصطلاح</code> — معنی ساده (مثلاً token یا توهم)\n' +
+      '• <code>/prompt</code> — کتابخانهٔ پرامپت‌های آمادهٔ فارسی\n' +
       '• <code>/quiz</code> — کوییز امتیازی · <code>/me</code> امتیاز من · <code>/leaderboard</code> جدول\n' +
       '• <code>/tip متن سوژه</code> — فرستادن خبر/لینک برای بررسی\n\n' +
       '<i>کانال خبری جدا از این چت است.</i>');
@@ -1338,6 +1466,11 @@ async function handlePublicMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
 
   if (/^\/define\b/i.test(text)) {
     await handleDefine(text, env, BASE, chatId);
+    return;
+  }
+
+  if (/^\/prompt\b/i.test(text)) {
+    await handlePrompt(text, env, BASE, chatId);
     return;
   }
 
@@ -1406,7 +1539,7 @@ async function handlePublicMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
     return;
   }
 
-  await sendMessage(BASE, chatId, 'دستورها: /learn · /ask کلمه · /define اصطلاح · /follow کلمه · /quiz · /me · /leaderboard · /subscribe · /unsubscribe · /tip متن سوژه');
+  await sendMessage(BASE, chatId, 'دستورها: /learn · /ask کلمه · /define اصطلاح · /prompt · /follow کلمه · /quiz · /me · /leaderboard · /subscribe · /unsubscribe · /tip متن سوژه');
 }
 
 async function handleMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
@@ -1477,9 +1610,7 @@ async function handleMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
     }[state.current_stage || 'idle'] || 'در انتظار اجرا';
 
     await sendStartMessage(BASE, ADMIN_ID,
-      '🤖 <b>ربات مدیریت اخبار AI</b>\n' +
-      '\n' +
-      '━━━━━━━━━━━━━━\n' +
+      '🤖 <b>ربات مدیریت اخبار AI</b>\n\n' +
       '📊 <b>وضعیت لحظه‌ای</b>\n' +
       `├ وضعیت: ${active}\n` +
       `├ انتشار خودکار: ${autoOn ? 'روشن ✅' : 'خاموش ❌'}\n` +
@@ -1489,12 +1620,12 @@ async function handleMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
       '━━━━━━━━━━━━━━\n' +
       '⌨️ <b>دستورهای پرکاربرد</b>\n' +
       '<code>/status</code> · <code>/pending</code> · <code>/stats</code> — وضعیت، صف تایید، آمار\n' +
-      '<code>/auto</code> <code>/edu</code> <code>/promo</code> <code>/cards</code> <code>/alerts</code> <code>/word</code> — خودکار، آموزش، تبلیغ، کارت، هشدار، واژه\n' +
+      '<code>/auto</code> <code>/edu</code> <code>/promo</code> <code>/cards</code> <code>/alerts</code> <code>/word</code> <code>/pweek</code> — خودکار، آموزش، تبلیغ، کارت، هشدار، واژه، پرامپت\n' +
       '<code>/pause</code> · <code>/resume</code> · <code>/clear</code> — توقف، ادامه، پاک‌کردن صف\n' +
       '<code>/undo</code> <code>/editlast</code> <code>/correct</code> <code>/welcome</code> — حذف، ویرایش، اصلاحیه، خوش‌آمد\n' +
       '<code>/sources</code> · <code>/feeds</code> · <code>/runs</code> — منابع، فیدها، اجراها\n' +
       '<code>/dashboard</code> <code>/top</code> <code>/weekly</code> <code>/quizboard</code> — داشبورد، پربازدید، هفتگی، کوییز\n' +
-      '<code>/ask</code> <code>/learn</code> <code>/define</code> — جست‌وجو و پاسخ، یادگیری، واژه‌نامه',
+      '<code>/ask</code> <code>/learn</code> <code>/define</code> <code>/prompt</code>',
       {
         inline_keyboard: [
           [
@@ -1524,6 +1655,10 @@ async function handleMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
           [
             { text: '🔔 هشدار موضوعی', callback_data: 'cmd:alerts' },
             { text: '📖 کلمهٔ روز', callback_data: 'cmd:word' }
+          ],
+          [
+            { text: '📝 پرامپت هفته', callback_data: 'cmd:pweek' },
+            { text: '🧰 پرامپت‌ها', callback_data: 'cmd:prompt' }
           ],
           [
             { text: '👁 پربازدید', callback_data: 'cmd:top' },
@@ -1640,6 +1775,8 @@ async function handleMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
     await handleFollow(text, env, BASE, ADMIN_ID);
   } else if (/^\/define\b/i.test(text)) {
     await handleDefine(text, env, BASE, ADMIN_ID);
+  } else if (/^\/prompt\b/i.test(text)) {
+    await handlePrompt(text, env, BASE, ADMIN_ID);
   } else if (text === '/quizboard') {
     const off = (Number(env.DISPLAY_TZ_OFFSET_MIN) || 210) * 60000;
     await sendLong(BASE, ADMIN_ID, leaderboardText(normScores(await getJSON(env, 'quiz_scores', {})), quizWeekId(Date.now(), off)),
@@ -1743,6 +1880,28 @@ async function handleMessage(msg, env, BASE, CHANNEL_ID, ADMIN_ID) {
         `📊 امروز (UTC): ${faNum(todayCount)} کارت | تاکنون: ${faNum(Number(state.card_total) || 0)} | خطا: ${faNum(Number(state.card_fail) || 0)}\n\n` +
         'تغییر:\n<code>/cards off</code> — خاموش\n<code>/cards on</code> — فقط خبرهای مهم (پیش‌فرض)\n<code>/cards all</code> — همهٔ پست‌ها (هر کارت یک پیام اضافه در کانال است)\n\n' +
         '<i>سقف روزانه (پیش‌فرض): مهم ۳، همه ۴۰؛ در GitHub با CARDS_MAX_PER_DAY و CARDS_ALL_MAX_PER_DAY تنظیم می‌شود.</i>');
+    }
+  } else if (/^\/pweek\b/i.test(text)) {
+    // 📝 پرامپت هفته در کانال: /pweek (وضعیت) | on | off | now (در اجرای بعدی pipeline)
+    const arg = (text.split(/\s+/)[1] || '').toLowerCase();
+    if (arg === 'on' || arg === 'off') {
+      await updateState(env, { prompt_enabled: arg === 'on' });
+      await sendMessage(BASE, ADMIN_ID, `📝 پرامپت هفته: ${arg === 'on' ? 'روشن ✅' : 'خاموش ❌'}`);
+    } else if (arg === 'now') {
+      await updateState(env, { prompt_force: true });
+      await sendMessage(BASE, ADMIN_ID, '⏳ پرامپت هفته در اجرای بعدی ربات منتشر می‌شود (پررأی‌ترین پرامپت دور جاری).');
+    } else {
+      const ps = await getJSON(env, 'prompt_state', {});
+      const lib = await loadPromptLib(env);
+      const pv = await getJSON(env, 'prompt_votes', {});
+      const totalVotes = Object.values((pv && pv.votes) || {}).reduce((a, n) => a + (Number(n) || 0), 0);
+      await sendMessage(BASE, ADMIN_ID,
+        `📝 <b>پرامپت هفته و کتابخانه</b>\nوضعیت: ${state.prompt_enabled === false ? 'خاموش ❌' : 'روشن ✅'}\n` +
+        `📚 پرامپت‌ها: ${faNum(lib ? lib.items.length : 0)} | منتشرشده: ${faNum(Number(ps.count) || 0)} | در دور جاری: ${faNum((ps.posted || []).length)}\n` +
+        `👍 مجموع رأی‌ها: ${faNum(totalVotes)}\n` +
+        `🕐 آخرین ارسال: ${ps.last_at ? agoText(ps.last_at) : 'هنوز نرفته'}\n` +
+        (state.prompt_force ? '⏳ ارسال فوری در اجرای بعدی در صف است.\n' : '') +
+        '\nتغییر: <code>/pweek on</code> · <code>/pweek off</code> · <code>/pweek now</code>');
     }
   } else if (/^\/word\b/i.test(text)) {
     // 📖 کلمهٔ روز در کانال: /word (وضعیت) | on | off | now (در اجرای بعدی pipeline)
@@ -3229,7 +3388,7 @@ async function sendBackup(env, BASE, ADMIN_ID) {
     const keys = {};
     const names = ['state', 'seen', 'pending', 'approved', 'published', 'source_stats',
       'feed_health', 'run_log', 'brief_state', 'views_state', 'weekly_state', 'stories',
-      'reactions', 'edu_state', 'digest_state', 'arxiv_state', 'subscribers', 'tips', 'tip_rate', 'tool_state', 'topic_vote', 'ai_usage', 'follows'];
+      'reactions', 'edu_state', 'digest_state', 'arxiv_state', 'subscribers', 'tips', 'tip_rate', 'tool_state', 'topic_vote', 'ai_usage', 'follows', 'prompt_votes'];
     for (const key of names) {
       const value = await getJSON(env, key, null);
       if (value !== null) keys[key] = value;

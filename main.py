@@ -40,6 +40,7 @@ from src.publisher import publish_approved
 from src import edu_post
 from src import quiz
 from src import glossary
+from src import prompts
 from src import learn
 from src import digest
 from src import arxiv_daily
@@ -412,6 +413,7 @@ def _run(force=False):
     _safe("quiz_bank", quiz.sync_bank)
     _safe("learn_course", learn.sync_course)
     _safe("glossary", glossary.sync)
+    _safe("prompts_lib", prompts.sync)
 
     # 4. پست آموزشی (فقط متن) — قبل از انتشار اخبار، تا اگر انتشار طول کشید یا
     #    اجرا به تایم‌اوت نزدیک شد، اسلات آموزشی از دست نرود.
@@ -442,6 +444,7 @@ def _run(force=False):
     state = _safe("tool_of_week", tool_of_week.maybe_post, state, default=state)
     state = _safe("topic_vote", topic_vote.maybe_run, state, default=state)
     state = _safe("word", glossary.maybe_post, state, default=state)
+    state = _safe("prompt_week", prompts.maybe_post, state, default=state)
 
     # 10. Save state
     state = set_stage(state, "waiting")
