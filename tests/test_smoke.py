@@ -2806,4 +2806,24 @@ check("prompts.maybe_post: force خارج از ساعت + دور بعد", len(_p
 check("prompts.sync: اولین بار می‌نویسد و بدون تغییر نه", _pr.sync() is True and len(_pkv["prompts"]["items"]) == len(_pr.PROMPTS) and _pr.sync() is False)
 _pr.cloudflare_kv.get, _pr.cloudflare_kv.put, _pr.send_message, _pr.CHANNEL_ID, _pr.DRY_RUN, _pr._markup = _porig
 
+# ───────── فاز ۱۵: best_hours فقط پست‌های بالغ و نمونهٔ کافی ─────────
+from datetime import datetime as _dt, timedelta as _td  # noqa: E402
+from src import views as _vw  # noqa: E402
+_vnow = _dt(2026, 12, 15, 12, 0, 0)
+_vorig = (_vw.clock.utcnow, _vw.load_reactions, _vw.DISPLAY_TZ_OFFSET_MIN)
+_vw.clock.utcnow = lambda: _vnow
+_vw.load_reactions = lambda: {}
+_vw.DISPLAY_TZ_OFFSET_MIN = 0
+def _vp(hours_ago, _unused, views):
+    when = _vnow - _td(hours=hours_ago)   # ساعت انتشار از سن پست می‌آید
+    return {"published": True, "published_at": when.isoformat(), "views": views, "category": "news"}
+_vlog = [_vp(24 * d + 20, 0, 100) for d in range(1, 6)] + [_vp(24 * d + 22, 0, 400) for d in range(1, 6)]
+_vh = _vw.best_hours(_vlog)
+check("best_hours: ۱۰ نمونه و ۵ پست در هر ساعت → نتیجه", len(_vh) == 2 and _vh[0][1] > _vh[1][1] and _vh[0][2] == 5)
+check("best_hours: کمتر از ۱۰ نمونه → خالی", _vw.best_hours(_vlog[:6]) == [])
+_vfresh = _vlog + [_vp(2, 0, 99999) for _ in range(5)]
+check("best_hours: پست‌های تازه‌تر از ۱۲ ساعت نادیده گرفته می‌شوند", all(r[1] < 1000 for r in _vw.best_hours(_vfresh)))
+check("best_hours: ساعتی با کمتر از ۳ نمونه حذف می‌شود", all(r[2] >= 3 for r in _vw.best_hours(_vlog + [_vp(30, 0, 5000)])))
+_vw.clock.utcnow, _vw.load_reactions, _vw.DISPLAY_TZ_OFFSET_MIN = _vorig
+
 print(f"\n{_passed} تست با موفقیت گذشت ✅")

@@ -359,9 +359,17 @@ def boost(items, log) -> int:
     return boosted
 
 
-def best_hours(log, days: int = 14, limit: int = 3) -> list:
-    """بهترین ساعت‌های انتشار به وقت محلی بر اساس محبوبیت پست‌ها."""
-    cutoff = clock.utcnow() - timedelta(days=max(1, days))
+def best_hours(log, days: int = 14, limit: int = 3, min_age_hours: int = 12) -> list:
+    """بهترین ساعت‌های انتشار به وقت محلی بر اساس محبوبیت پست‌ها.
+
+    فقط پست‌هایی که حداقل `min_age_hours` ساعت از انتشارشان گذشته حساب می‌شوند
+    (پست تازه هنوز بازدیدش کامل نشده و ساعت‌های اخیر را ناعادلانه ضعیف نشان می‌داد)؛
+    هر ساعت حداقل ۳ نمونه و کل نمونه‌ها حداقل ۱۰ تا باشد، وگرنه نتیجه‌ای داده نمی‌شود.
+    برمی‌گرداند: [(ساعت, میانگین, تعداد نمونه)].
+    """
+    now = clock.utcnow()
+    cutoff = now - timedelta(days=max(1, days))
+    mature = now - timedelta(hours=max(0, min_age_hours))
     data = load_reactions()
     buckets = {}
     for p in log or []:
@@ -370,13 +378,13 @@ def best_hours(log, days: int = 14, limit: int = 3) -> list:
         if p.get("category") in ("edu", "digest", "paper", "brief", "weekly"):
             continue
         when = _published_at(p)
-        if when < cutoff or engagement(p, data) <= 0:
+        if when < cutoff or when > mature or engagement(p, data) <= 0:
             continue
         local = when + timedelta(minutes=DISPLAY_TZ_OFFSET_MIN)
         buckets.setdefault(local.hour, []).append(engagement(p, data))
-    if sum(len(v) for v in buckets.values()) < 6:
+    if sum(len(v) for v in buckets.values()) < 10:
         return []
-    rows = [(h, float(mean(v)), len(v)) for h, v in buckets.items() if len(v) >= 2]
+    rows = [(h, float(mean(v)), len(v)) for h, v in buckets.items() if len(v) >= 3]
     rows.sort(key=lambda r: r[1], reverse=True)
     return rows[:limit]
 
@@ -447,7 +455,8 @@ def top_report(log=None, n: int = 10) -> str:
     hours = best_hours(log)
     if hours:
         lines += ["", "🕐 <b>بهترین ساعت‌های انتشار (ایران)</b>"]
-        lines += [f"• {h:02d}:00 — میانگین {_fmt_views(v)}" for h, v, _ in hours]
+        lines += [f"• {h:02d}:00 — میانگین {_fmt_views(v)} ({n} پست)" for h, v, n in hours]
+        lines.append("<i>فقط تفاوت‌های بزرگ معنی‌دارند؛ محتوای هر ساعت فرق دارد.</i>")
 
     lines += ["", f"<i>نمونهٔ آماری: {s.get('count', 0)} پست</i>"]
     return "\n".join(lines)[:3900]
